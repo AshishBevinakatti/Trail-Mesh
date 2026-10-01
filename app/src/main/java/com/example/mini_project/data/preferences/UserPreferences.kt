@@ -30,6 +30,7 @@ class UserPreferences(context: Context) {
         private const val KEY_ACTIVE_TREK_ID = "key_active_trek_id"
         private const val KEY_ACTIVE_TREK_NAME = "key_active_trek_name"
         private const val KEY_IS_SOS_ACTIVE = "key_is_sos_active"
+        private const val KEY_TREK_PASSKEY = "key_trek_passkey"
     }
 
     fun getNodeId(): String {
@@ -71,6 +72,15 @@ class UserPreferences(context: Context) {
 
     fun clearActiveTrek() {
         setActiveTrek(null, null)
+        setTrekPasskey(null)
+    }
+
+    fun getTrekPasskey(): String? {
+        return prefs.getString(KEY_TREK_PASSKEY, null)
+    }
+
+    fun setTrekPasskey(passkey: String?) {
+        prefs.edit().putString(KEY_TREK_PASSKEY, passkey).apply()
     }
 
     fun isSosActive(): Boolean {

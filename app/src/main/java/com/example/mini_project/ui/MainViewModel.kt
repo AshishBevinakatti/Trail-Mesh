@@ -6,8 +6,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.mini_project.ble.BleManager
 import com.example.mini_project.ble.advertiser.BeaconPayload
 import com.example.mini_project.ble.protocol.MeshPacket
+import com.example.mini_project.data.database.TrailMeshDatabase
 import com.example.mini_project.data.preferences.UserPreferences
-import com.example.mini_project.domain.model.Acknowledgement
+import com.example.mini_project.data.repository.MessageRepository
+import com.example.mini_project.data.repository.PeerRepository
+import com.example.mini_project.data.repository.RouteRepository
+import com.example.mini_project.data.repository.TrekRepository
 import com.example.mini_project.domain.model.ConnectionState
 import com.example.mini_project.domain.model.ImageTransfer
 import com.example.mini_project.domain.model.Message
@@ -16,21 +20,28 @@ import com.example.mini_project.domain.model.MessageType
 import com.example.mini_project.domain.model.PacketPriority
 import com.example.mini_project.domain.model.Peer
 import com.example.mini_project.domain.model.Route
-import com.example.mini_project.domain.model.Trek
+import com.example.mini_project.mesh.forwarding.DuplicatePacketFilter
+import com.example.mini_project.mesh.forwarding.ForwardingResult
+import com.example.mini_project.mesh.forwarding.MessageForwarder
+import com.example.mini_project.mesh.forwarding.StoreAndForwardEngine
 import com.example.mini_project.mesh.peer.PeerManager
+import com.example.mini_project.mesh.recovery.RouteRecoveryEngine
+import com.example.mini_project.mesh.routing.BfsRouter
+import com.example.mini_project.mesh.topology.TopologyGraph
+import com.example.mini_project.resource.battery.BatteryOptimizer
+import com.example.mini_project.resource.battery.PowerMode
+import com.example.mini_project.security.CryptoManager
+import com.example.mini_project.sos.SosManager
+import com.example.mini_project.transfer.image.ImageChunker
+import com.example.mini_project.transfer.image.ImageReassembler
+import com.example.mini_project.transfer.scheduler.PriorityPacketScheduler
 import com.example.mini_project.ui.screens.permissions.PermissionUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import com.example.mini_project.data.database.TrailMeshDatabase
-import com.example.mini_project.data.repository.MessageRepository
-import com.example.mini_project.data.repository.PeerRepository
-import com.example.mini_project.data.repository.RouteRepository
-import com.example.mini_project.data.repository.TrekRepository
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 import java.util.UUID
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -45,32 +56,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val routeRepository = RouteRepository(database)
 
     val peerManager = PeerManager(localNodeId = localNodeId, scope = viewModelScope)
+    val topologyGraph = TopologyGraph()
+    val duplicateFilter = DuplicatePacketFilter()
+    val batteryOptimizer = BatteryOptimizer(application)
+    var cryptoManager = CryptoManager(userPreferences.getTrekPasskey())
+    val imageReassembler = ImageReassembler()
+    val packetScheduler = PriorityPacketScheduler(packetPacingMs = 35L)
 
     lateinit var bleManager: BleManager
-
-
-    init {
-        bleManager = BleManager(
-            context = application,
-            onBeaconDiscovered = { beacon ->
-                peerManager.onBeaconReceived(beacon, userPreferences.getActiveTrekId())
-            },
-            onPacketReceived = { packet, device ->
-                handleIncomingMeshPacket(packet, device.address)
-            },
-            onPeerConnectionChanged = { address, connected ->
-                val peer = peerManager.getAllPeers().find { it.bluetoothAddress == address }
-                if (peer != null) {
-                    peerManager.updatePeerConnectionState(
-                        peer.peerId,
-                        if (connected) ConnectionState.CONNECTED else ConnectionState.DISCONNECTED
-                    )
-                }
-                _activeConnectionsCount.value = peerManager.getConnectedPeers().size
-            }
-        )
-    }
-
+    lateinit var messageForwarder: MessageForwarder
+    lateinit var routeRecoveryEngine: RouteRecoveryEngine
+    lateinit var storeAndForwardEngine: StoreAndForwardEngine
+    lateinit var sosManager: SosManager
 
     private val _permissionsGranted = MutableStateFlow(
         PermissionUtils.hasAllRequiredPermissions(application)
@@ -93,12 +90,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _adjacencyList = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
     val adjacencyList: StateFlow<Map<String, Set<String>>> = _adjacencyList.asStateFlow()
 
-    // Radio status wired directly to BLE subsystem
-    val isAdvertising: StateFlow<Boolean> = bleManager.isAdvertising
-    val isScanning: StateFlow<Boolean> = bleManager.isScanning
-
     private val _activeConnectionsCount = MutableStateFlow(0)
     val activeConnectionsCount: StateFlow<Int> = _activeConnectionsCount.asStateFlow()
+
+    // Radio status wired directly to BLE subsystem
+    lateinit var isAdvertising: StateFlow<Boolean>
+    lateinit var isScanning: StateFlow<Boolean>
 
     // Emergency SOS active state
     val activeSosList: StateFlow<List<Message>> = _messages.combine(peers) { msgList, _ ->
@@ -106,21 +103,103 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     init {
+        bleManager = BleManager(
+            context = application,
+            onBeaconDiscovered = { beacon ->
+                peerManager.onBeaconReceived(beacon, userPreferences.getActiveTrekId())
+            },
+            onPacketReceived = { packet, device ->
+                handleIncomingMeshPacket(packet, device.address)
+            },
+            onPeerConnectionChanged = { address, connected ->
+                val peer = peerManager.getAllPeers().find { it.bluetoothAddress == address }
+                if (peer != null) {
+                    peerManager.updatePeerConnectionState(
+                        peer.peerId,
+                        if (connected) ConnectionState.CONNECTED else ConnectionState.DISCONNECTED
+                    )
+                }
+                _activeConnectionsCount.value = peerManager.getConnectedPeers().size
+            }
+        )
+
+        isAdvertising = bleManager.isAdvertising
+        isScanning = bleManager.isScanning
+
+        messageForwarder = MessageForwarder(
+            localNodeId = localNodeId,
+            graph = topologyGraph,
+            duplicateFilter = duplicateFilter,
+            messageRepository = messageRepository,
+            peerManager = peerManager,
+            bleManager = bleManager
+        )
+
+        routeRecoveryEngine = RouteRecoveryEngine(
+            localNodeId = localNodeId,
+            graph = topologyGraph,
+            routeRepository = routeRepository,
+            messageRepository = messageRepository,
+            messageForwarder = messageForwarder
+        )
+
+        storeAndForwardEngine = StoreAndForwardEngine(
+            localNodeId = localNodeId,
+            graph = topologyGraph,
+            messageRepository = messageRepository,
+            messageForwarder = messageForwarder,
+            scope = viewModelScope
+        )
+
+        sosManager = SosManager(
+            localNodeId = localNodeId,
+            scope = viewModelScope,
+            sendBroadcastPacket = { packet ->
+                broadcastPacket(packet)
+            }
+        )
+
         // Load persisted messages and routes from local Room database
         _messages.value = messageRepository.getAllMessages()
         _routes.value = routeRepository.getAllValidRoutes()
 
         refreshPermissions()
 
-        // Sync topology and persist peers
+        // Sync topology, route recovery, and persist peers
         peerManager.onPeerDiscovered = { peer ->
             peerRepository.savePeer(peer)
-            updatePeerAdjacency()
+            topologyGraph.addEdge(localNodeId, peer.peerId)
+            _adjacencyList.value = topologyGraph.getSnapshot()
+            val directRoute = Route.direct(localNodeId, peer.peerId)
+            routeRepository.saveRoute(directRoute)
+            _routes.value = routeRepository.getAllValidRoutes()
+            storeAndForwardEngine.processPendingRetries()
         }
+
         peerManager.onPeerLost = { lostPeerId ->
             peerRepository.updateConnectionState(lostPeerId, ConnectionState.DISCONNECTED)
-            updatePeerAdjacency()
+            routeRecoveryEngine.onNodeLost(lostPeerId)
+            _adjacencyList.value = topologyGraph.getSnapshot()
+            _routes.value = routeRepository.getAllValidRoutes()
         }
+
+        // Start priority packet scheduler worker loop
+        packetScheduler.start(viewModelScope) { scheduledItem ->
+            val target = scheduledItem.destinationAddress
+            if (target != null) {
+                var ok = false
+                bleManager.sendPacket(target, scheduledItem.packet) { success ->
+                    ok = success
+                }
+                true
+            } else {
+                broadcastPacket(scheduledItem.packet)
+                true
+            }
+        }
+
+        // Start background store-and-forward retry loop
+        storeAndForwardEngine.start()
 
         // Auto-start mesh beacon if permissions are granted
         if (_permissionsGranted.value && bleManager.isBluetoothEnabled.value) {
@@ -128,6 +207,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun broadcastPacket(packet: MeshPacket) {
+        val connectedPeers = peerManager.getConnectedPeers()
+        connectedPeers.forEach { peer ->
+            peer.bluetoothAddress?.let { addr ->
+                packetScheduler.enqueue(packet, addr)
+            }
+        }
+    }
 
     fun refreshPermissions() {
         val granted = PermissionUtils.hasAllRequiredPermissions(getApplication())
@@ -143,7 +230,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             nodeId = localNodeId,
             trekIdHash = BeaconPayload.computeTrekHash(userPreferences.getActiveTrekId()),
             isSosActive = userPreferences.isSosActive(),
-            batteryLevel = 100
+            batteryLevel = batteryOptimizer.batteryLevel.value
         )
         bleManager.startMeshServices(payload)
     }
@@ -154,17 +241,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             nodeId = localNodeId,
             trekIdHash = BeaconPayload.computeTrekHash(userPreferences.getActiveTrekId()),
             isSosActive = userPreferences.isSosActive(),
-            batteryLevel = 100
+            batteryLevel = batteryOptimizer.batteryLevel.value
         )
         bleManager.updateBeaconPayload(payload)
-    }
-
-    private fun updatePeerAdjacency() {
-        val currentPeers = peerManager.getAllPeers()
-        val directConnected = currentPeers.filter { it.isDirectlyConnected }.map { it.peerId }.toSet()
-        val currentGraph = _adjacencyList.value.toMutableMap()
-        currentGraph[localNodeId] = directConnected
-        _adjacencyList.value = currentGraph
     }
 
     fun setDisplayName(name: String) {
@@ -174,17 +253,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun createTrek(name: String, passkey: String?) {
         val trekId = "TRK-${UUID.randomUUID().toString().replace("-", "").take(6).uppercase()}"
         userPreferences.setActiveTrek(trekId, name)
+        userPreferences.setTrekPasskey(passkey)
+        cryptoManager = CryptoManager(passkey)
         updateMeshBeacon()
     }
 
     fun joinTrek(trekId: String, trekName: String, passkey: String?) {
         userPreferences.setActiveTrek(trekId, trekName)
+        userPreferences.setTrekPasskey(passkey)
+        cryptoManager = CryptoManager(passkey)
         updateMeshBeacon()
     }
 
     fun leaveTrek() {
         userPreferences.clearActiveTrek()
         peerManager.clear()
+        topologyGraph.clear()
+        cryptoManager = CryptoManager(null)
         _routes.value = emptyList()
         _adjacencyList.value = emptyMap()
         updateMeshBeacon()
@@ -194,6 +279,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val activeTrekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
         val displayName = userPreferences.getDisplayName()
 
+        val text = alertText.ifBlank { "EMERGENCY: Trekker in distress! Needs immediate assistance." }
+        userPreferences.setSosActive(true)
+        batteryOptimizer.setPowerMode(PowerMode.EMERGENCY_SOS)
+        sosManager.triggerLocalSos(activeTrekId, displayName, text)
+
         val sos = Message(
             messageId = UUID.randomUUID().toString(),
             senderId = localNodeId,
@@ -201,21 +291,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             destinationId = Message.BROADCAST_DESTINATION,
             trekId = activeTrekId,
             type = MessageType.SOS,
-            payload = alertText.ifBlank { "EMERGENCY: Trekker in distress! Needs immediate assistance." },
+            payload = text,
             priority = PacketPriority.HIGH,
             ttl = Message.DEFAULT_TTL,
             status = MessageStatus.SENDING,
             isOutgoing = true
         )
 
-        userPreferences.setSosActive(true)
         updateMeshBeacon()
         messageRepository.saveMessage(sos)
-        _messages.value = _messages.value + sos
+        _messages.value = messageRepository.getAllMessages()
     }
 
     fun cancelSos() {
+        val activeTrekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
+        val displayName = userPreferences.getDisplayName()
+
         userPreferences.setSosActive(false)
+        batteryOptimizer.setPowerMode(PowerMode.ACTIVE_HIKING)
+        sosManager.cancelLocalSos(activeTrekId, displayName)
         updateMeshBeacon()
     }
 
@@ -223,6 +317,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (content.isBlank()) return
         val activeTrekId = userPreferences.getActiveTrekId() ?: return
         val displayName = userPreferences.getDisplayName()
+
+        // Authenticated AES-GCM encryption using trek passkey
+        val encryptedPayload = cryptoManager.encrypt(content.trim().toByteArray(Charsets.UTF_8))
 
         val msg = Message(
             messageId = UUID.randomUUID().toString(),
@@ -238,7 +335,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isOutgoing = true
         )
         messageRepository.saveMessage(msg)
-        _messages.value = _messages.value + msg
+        _messages.value = messageRepository.getAllMessages()
+
+        messageForwarder.sendOutgoingMessage(msg) { _ ->
+            _messages.value = messageRepository.getAllMessages()
+        }
+    }
+
+    fun sendImageTransfer(destinationId: String, imageBytes: ByteArray) {
+        val activeTrekId = userPreferences.getActiveTrekId() ?: return
+        if (!batteryOptimizer.isBulkTransferAllowed()) return
+
+        val transferId = UUID.randomUUID()
+        val packets = ImageChunker.chunkImage(
+            transferId = transferId,
+            sourceId = localNodeId,
+            destinationId = destinationId,
+            trekId = activeTrekId,
+            imageData = imageBytes
+        )
+
+        val targetPeer = peerManager.getPeer(destinationId)
+        val targetAddr = targetPeer?.bluetoothAddress
+
+        packets.forEach { packet ->
+            packetScheduler.enqueue(packet, targetAddr)
+        }
     }
 
     fun updateAdjacency(graph: Map<String, Set<String>>) {
@@ -250,43 +372,92 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         newRoutes.forEach { routeRepository.saveRoute(it) }
     }
 
+    fun getRouteTo(destinationId: String): Route? {
+        val cached = routeRepository.getRoute(localNodeId, destinationId)
+        if (cached != null && cached.isValid) return cached
+        return BfsRouter.findShortestRoute(topologyGraph, localNodeId, destinationId)?.also {
+            routeRepository.saveRoute(it)
+        }
+    }
+
     private fun handleIncomingMeshPacket(packet: MeshPacket, senderAddress: String) {
-        val payloadStr = String(packet.payload, java.nio.charset.StandardCharsets.UTF_8)
-        val senderPeer = peerManager.getAllPeers().find { it.peerId == packet.header.sourceId }
-        val senderName = senderPeer?.displayName ?: "Node-${packet.header.sourceId}"
+        // 1. Verify CRC-32 checksum integrity
+        if (!packet.isChecksumValid()) return
 
-        when (packet.header.type) {
-            MessageType.TEXT, MessageType.SOS -> {
-                val incomingMsg = Message(
-                    messageId = packet.header.messageId.toString(),
-                    senderId = packet.header.sourceId,
-                    senderName = senderName,
-                    destinationId = packet.header.destinationId,
-                    trekId = packet.header.trekId,
-                    type = packet.header.type,
-                    payload = payloadStr,
-                    priority = packet.header.priority,
-                    ttl = packet.header.ttl.toInt(),
-                    status = MessageStatus.DELIVERED,
-                    hopCount = (Message.DEFAULT_TTL - packet.header.ttl.toInt()).coerceAtLeast(0),
-                    isOutgoing = false
-                )
-                messageRepository.saveMessage(incomingMsg)
-                if (_messages.value.none { it.messageId == incomingMsg.messageId }) {
-                    _messages.value = _messages.value + incomingMsg
+        // 2. Loop prevention & duplicate filter
+        if (!duplicateFilter.markSeen(packet.header.messageId)) return
+
+        // 3. Process via message forwarder for multi-hop relay or local delivery
+        val result = messageForwarder.processIncomingPacket(packet, senderAddress)
+
+        if (result == ForwardingResult.DELIVERED_LOCALLY) {
+            when (packet.header.type) {
+                MessageType.SOS -> {
+                    sosManager.handleIncomingSosPacket(packet)
+                    val incomingSos = Message(
+                        messageId = packet.header.messageId.toString(),
+                        senderId = packet.header.sourceId.trim(),
+                        senderName = peerManager.getPeer(packet.header.sourceId.trim())?.displayName
+                            ?: "Node-${packet.header.sourceId.trim()}",
+                        destinationId = packet.header.destinationId.trim(),
+                        trekId = packet.header.trekId.trim(),
+                        type = MessageType.SOS,
+                        payload = String(packet.payload, Charsets.UTF_8),
+                        priority = PacketPriority.HIGH,
+                        ttl = packet.header.ttl.toInt(),
+                        status = MessageStatus.DELIVERED,
+                        hopCount = (Message.DEFAULT_TTL - packet.header.ttl.toInt()).coerceAtLeast(0),
+                        isOutgoing = false
+                    )
+                    messageRepository.saveMessage(incomingSos)
+                    _messages.value = messageRepository.getAllMessages()
                 }
-            }
 
-            else -> {
-                // Control packets
+                MessageType.TEXT -> {
+                    val decryptedBytes = cryptoManager.decrypt(packet.payload) ?: packet.payload
+                    val text = String(decryptedBytes, Charsets.UTF_8)
+                    val incomingMsg = Message(
+                        messageId = packet.header.messageId.toString(),
+                        senderId = packet.header.sourceId.trim(),
+                        senderName = peerManager.getPeer(packet.header.sourceId.trim())?.displayName
+                            ?: "Node-${packet.header.sourceId.trim()}",
+                        destinationId = packet.header.destinationId.trim(),
+                        trekId = packet.header.trekId.trim(),
+                        type = MessageType.TEXT,
+                        payload = text,
+                        priority = packet.header.priority,
+                        ttl = packet.header.ttl.toInt(),
+                        status = MessageStatus.DELIVERED,
+                        hopCount = (Message.DEFAULT_TTL - packet.header.ttl.toInt()).coerceAtLeast(0),
+                        isOutgoing = false
+                    )
+                    messageRepository.saveMessage(incomingMsg)
+                    _messages.value = messageRepository.getAllMessages()
+                }
+
+                MessageType.IMAGE_START -> {
+                    imageReassembler.onStartPacket(packet)
+                }
+
+                MessageType.IMAGE_CHUNK -> {
+                    val pair = imageReassembler.onChunkPacket(packet)
+                    if (pair != null && pair.second) {
+                        imageReassembler.assemble(packet.header.messageId.toString())
+                    }
+                }
+
+                else -> {}
             }
         }
     }
 
     override fun onCleared() {
         super.onCleared()
+        batteryOptimizer.unregister()
+        packetScheduler.stop()
+        sosManager.clear()
+        storeAndForwardEngine.stop()
         bleManager.cleanup()
         peerManager.destroy()
     }
 }
-
