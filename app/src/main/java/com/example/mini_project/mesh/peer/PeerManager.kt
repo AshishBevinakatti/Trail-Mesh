@@ -1,0 +1,170 @@
+package com.example.mini_project.mesh.peer
+
+import android.util.Log
+import com.example.mini_project.ble.advertiser.BeaconPayload
+import com.example.mini_project.ble.scanner.DiscoveredBeacon
+import com.example.mini_project.domain.model.ConnectionState
+import com.example.mini_project.domain.model.Peer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
+
+class PeerManager(
+    private val localNodeId: String,
+    private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default)
+) {
+    companion object {
+        private const val TAG = "PeerManager"
+        const val PEER_ALIVE_TIMEOUT_MS = 30_000L   // 30 seconds considered alive
+        const val PEER_DISCONNECT_TIMEOUT_MS = 45_000L // 45 seconds mark disconnected
+        const val PEER_PURGE_TIMEOUT_MS = 120_000L   // 2 minutes prune from cache
+        private const val RSSI_SMOOTHING_FACTOR = 0.3f // EWMA alpha
+    }
+
+    private val peerMap = ConcurrentHashMap<String, Peer>()
+
+    private val _peersFlow = MutableStateFlow<List<Peer>>(emptyList())
+    val peersFlow: StateFlow<List<Peer>> = _peersFlow.asStateFlow()
+
+    // Callbacks for topology changes
+    var onPeerDiscovered: ((Peer) -> Unit)? = null
+    var onPeerLost: ((String) -> Unit)? = null
+
+    private var heartbeatPrunerJob: Job? = null
+
+    init {
+        startPruningJob()
+    }
+
+    fun onBeaconReceived(beacon: DiscoveredBeacon, activeTrekId: String?) {
+        val payload = beacon.payload
+        val peerId = payload.nodeId
+
+        // Ignore our own broadcasted beacons
+        if (peerId.equals(localNodeId, ignoreCase = true) || peerId.isBlank()) {
+            return
+        }
+
+        val existing = peerMap[peerId]
+        val smoothedRssi = if (existing != null && existing.rssi != 0) {
+            (RSSI_SMOOTHING_FACTOR * beacon.rssi + (1 - RSSI_SMOOTHING_FACTOR) * existing.rssi).toInt()
+        } else {
+            beacon.rssi
+        }
+
+        val currentTrekHash = BeaconPayload.computeTrekHash(activeTrekId)
+        val isTrekMember = activeTrekId != null && (payload.trekIdHash == currentTrekHash)
+
+        val updatedPeer = existing?.copy(
+            lastSeen = System.currentTimeMillis(),
+            rssi = smoothedRssi,
+            batteryLevel = payload.batteryLevel,
+            bluetoothAddress = beacon.deviceAddress,
+            trekId = if (isTrekMember) activeTrekId else existing.trekId
+        ) ?: Peer(
+            peerId = peerId,
+            displayName = beacon.deviceName ?: "Trekker-$peerId",
+            trekId = if (isTrekMember) activeTrekId else null,
+            connectionState = ConnectionState.DISCONNECTED,
+            lastSeen = System.currentTimeMillis(),
+            rssi = smoothedRssi,
+            batteryLevel = payload.batteryLevel,
+            bluetoothAddress = beacon.deviceAddress
+        )
+
+        val isNew = (existing == null)
+        peerMap[peerId] = updatedPeer
+        publishPeers()
+
+        if (isNew) {
+            Log.d(TAG, "[PEER] New peer discovered: $peerId (${updatedPeer.displayName}) at ${smoothedRssi}dBm")
+            onPeerDiscovered?.invoke(updatedPeer)
+        }
+    }
+
+    fun updatePeerConnectionState(peerId: String, state: ConnectionState) {
+        val peer = peerMap[peerId] ?: return
+        val updated = peer.copy(connectionState = state)
+        peerMap[peerId] = updated
+        publishPeers()
+        Log.d(TAG, "[PEER] Connection state updated for $peerId: $state")
+    }
+
+    fun updatePeerDisplayName(peerId: String, newName: String) {
+        val peer = peerMap[peerId] ?: return
+        val updated = peer.copy(displayName = newName)
+        peerMap[peerId] = updated
+        publishPeers()
+    }
+
+    fun getPeer(peerId: String): Peer? {
+        return peerMap[peerId]
+    }
+
+    fun getAllPeers(): List<Peer> {
+        return peerMap.values.toList()
+    }
+
+    fun getConnectedPeers(): List<Peer> {
+        return peerMap.values.filter { it.isDirectlyConnected }
+    }
+
+    fun checkAndPruneStalePeers() {
+        val now = System.currentTimeMillis()
+        var changed = false
+
+        val iterator = peerMap.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            val peer = entry.value
+            val elapsed = now - peer.lastSeen
+
+            if (elapsed > PEER_PURGE_TIMEOUT_MS) {
+                Log.d(TAG, "[PEER] Pruning dead peer ${peer.peerId} (not seen for ${elapsed / 1000}s)")
+                iterator.remove()
+                changed = true
+                onPeerLost?.invoke(peer.peerId)
+            } else if (elapsed > PEER_DISCONNECT_TIMEOUT_MS && peer.connectionState == ConnectionState.CONNECTED) {
+                Log.d(TAG, "[PEER] Marking peer ${peer.peerId} disconnected (not seen for ${elapsed / 1000}s)")
+                entry.setValue(peer.copy(connectionState = ConnectionState.DISCONNECTED))
+                changed = true
+                onPeerLost?.invoke(peer.peerId)
+            }
+        }
+
+        if (changed) {
+            publishPeers()
+        }
+    }
+
+    private fun startPruningJob() {
+        heartbeatPrunerJob?.cancel()
+        heartbeatPrunerJob = scope.launch {
+            while (isActive) {
+                delay(10_000L) // Check every 10 seconds
+                checkAndPruneStalePeers()
+            }
+        }
+    }
+
+    private fun publishPeers() {
+        _peersFlow.value = peerMap.values.toList().sortedByDescending { it.lastSeen }
+    }
+
+    fun clear() {
+        peerMap.clear()
+        publishPeers()
+    }
+
+    fun destroy() {
+        heartbeatPrunerJob?.cancel()
+        clear()
+    }
+}
