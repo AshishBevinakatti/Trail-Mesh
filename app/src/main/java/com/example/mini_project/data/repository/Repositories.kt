@@ -113,24 +113,25 @@ open class MessageRepository(private val database: TrailMeshDatabase? = null) {
 }
 
 
-class RouteRepository(private val database: TrailMeshDatabase) {
-    fun saveRoute(route: Route) {
-        database.routeDao.insertOrUpdate(RouteEntity.fromDomain(route))
+open class RouteRepository(private val database: TrailMeshDatabase? = null) {
+    open fun saveRoute(route: Route) {
+        database?.routeDao?.insertOrUpdate(RouteEntity.fromDomain(route))
     }
 
-    fun getRoute(source: String, destination: String): Route? {
-        return database.routeDao.getRoute(source, destination)?.toDomain()
+    open fun getRoute(source: String, destination: String): Route? {
+        return database?.routeDao?.getRoute(source, destination)?.toDomain()
     }
 
-    fun getAllValidRoutes(): List<Route> {
-        return database.routeDao.getAllValidRoutes(System.currentTimeMillis()).map { it.toDomain() }
+    open fun getAllValidRoutes(): List<Route> {
+        return database?.routeDao?.getAllValidRoutes(System.currentTimeMillis())?.map { it.toDomain() } ?: emptyList()
     }
 
-    fun invalidateRoute(source: String, destination: String) {
-        database.routeDao.invalidateRoute(source, destination)
+    open fun invalidateRoute(source: String, destination: String) {
+        database?.routeDao?.invalidateRoute(source, destination)
     }
 
-    fun invalidateRoutesThrough(nodeId: String) {
-        database.routeDao.invalidateAllRoutesThroughNode(nodeId)
+    open fun invalidateRoutesThrough(nodeId: String) {
+        database?.routeDao?.invalidateAllRoutesThroughNode(nodeId)
     }
 }
+
