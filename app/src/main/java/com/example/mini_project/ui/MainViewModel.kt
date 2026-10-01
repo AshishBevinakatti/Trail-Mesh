@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.mini_project.ble.BleManager
 import com.example.mini_project.ble.advertiser.BeaconPayload
+import com.example.mini_project.ble.protocol.MeshPacket
 import com.example.mini_project.data.preferences.UserPreferences
 import com.example.mini_project.domain.model.Acknowledgement
 import com.example.mini_project.domain.model.ConnectionState
@@ -34,9 +35,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val peerManager = PeerManager(localNodeId = localNodeId, scope = viewModelScope)
 
-    val bleManager = BleManager(application) { beacon ->
-        peerManager.onBeaconReceived(beacon, userPreferences.getActiveTrekId())
+    lateinit var bleManager: BleManager
+
+    init {
+        bleManager = BleManager(
+            context = application,
+            onBeaconDiscovered = { beacon ->
+                peerManager.onBeaconReceived(beacon, userPreferences.getActiveTrekId())
+            },
+            onPacketReceived = { packet, device ->
+                handleIncomingMeshPacket(packet, device.address)
+            },
+            onPeerConnectionChanged = { address, connected ->
+                val peer = peerManager.getAllPeers().find { it.bluetoothAddress == address }
+                if (peer != null) {
+                    peerManager.updatePeerConnectionState(
+                        peer.peerId,
+                        if (connected) ConnectionState.CONNECTED else ConnectionState.DISCONNECTED
+                    )
+                }
+                _activeConnectionsCount.value = peerManager.getConnectedPeers().size
+            }
+        )
     }
+
 
     private val _permissionsGranted = MutableStateFlow(
         PermissionUtils.hasAllRequiredPermissions(application)
@@ -206,9 +228,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _routes.value = newRoutes
     }
 
+    private fun handleIncomingMeshPacket(packet: MeshPacket, senderAddress: String) {
+        val payloadStr = String(packet.payload, java.nio.charset.StandardCharsets.UTF_8)
+        val senderPeer = peerManager.getAllPeers().find { it.peerId == packet.header.sourceId }
+        val senderName = senderPeer?.displayName ?: "Node-${packet.header.sourceId}"
+
+        when (packet.header.type) {
+            MessageType.TEXT, MessageType.SOS -> {
+                val incomingMsg = Message(
+                    messageId = packet.header.messageId.toString(),
+                    senderId = packet.header.sourceId,
+                    senderName = senderName,
+                    destinationId = packet.header.destinationId,
+                    trekId = packet.header.trekId,
+                    type = packet.header.type,
+                    payload = payloadStr,
+                    priority = packet.header.priority,
+                    ttl = packet.header.ttl.toInt(),
+                    status = MessageStatus.DELIVERED,
+                    hopCount = (Message.DEFAULT_TTL - packet.header.ttl.toInt()).coerceAtLeast(0),
+                    isOutgoing = false
+                )
+                if (_messages.value.none { it.messageId == incomingMsg.messageId }) {
+                    _messages.value = _messages.value + incomingMsg
+                }
+            }
+            else -> {
+                // Control packets
+            }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         bleManager.cleanup()
         peerManager.destroy()
     }
 }
+
