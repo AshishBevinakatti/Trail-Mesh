@@ -1,0 +1,70 @@
+package com.example.mini_project.domain.model
+
+enum class ConnectionState {
+    DISCONNECTED,
+    CONNECTING,
+    CONNECTED,
+    DISCONNECTING
+}
+
+enum class MessageType {
+    TEXT,
+    IMAGE_START,
+    IMAGE_CHUNK,
+    IMAGE_END,
+    ACK,
+    SOS,
+    HELLO,
+    PEER_INFO,
+    ROUTE_REQUEST,
+    ROUTE_RESPONSE,
+    HEARTBEAT,
+    GOODBYE
+}
+
+enum class PacketPriority(val level: Int) {
+    LOW(1),      // Bulk transfer e.g. Image chunks
+    MEDIUM(2),   // Text messaging & acknowledgements
+    HIGH(3);     // Emergency SOS beacons & critical control
+
+    companion object {
+        fun fromLevel(level: Int): PacketPriority = when (level) {
+            3 -> HIGH
+            2 -> MEDIUM
+            else -> LOW
+        }
+    }
+}
+
+enum class MessageStatus {
+    QUEUED,       // Waiting for route or connection
+    SENDING,      // Active transmission
+    FORWARDED,    // Hop-ACK received from next relay
+    DELIVERED,    // End-to-End ACK received from final destination
+    FAILED,       // Transmission failed / retries exhausted
+    RETRYING      // Backoff active, awaiting next retry window
+}
+
+enum class TransferStatus {
+    INITIATED,
+    IN_PROGRESS,
+    COMPLETED,
+    FAILED,
+    RETRYING
+}
+
+enum class ProximityLevel {
+    NEAR,       // RSSI > -65 dBm
+    MEDIUM,     // -65 dBm to -85 dBm
+    FAR,        // RSSI < -85 dBm
+    UNKNOWN;
+
+    companion object {
+        fun fromRssi(rssi: Int): ProximityLevel = when {
+            rssi == 0 || rssi == Int.MIN_VALUE -> UNKNOWN
+            rssi >= -65 -> NEAR
+            rssi >= -85 -> MEDIUM
+            else -> FAR
+        }
+    }
+}

@@ -1,0 +1,30 @@
+package com.example.mini_project.domain.model
+
+data class Message(
+    val messageId: String,
+    val senderId: String,
+    val senderName: String = "",
+    val destinationId: String, // Target Peer ID or BROADCAST_ID
+    val trekId: String,
+    val type: MessageType = MessageType.TEXT,
+    val payload: String,
+    val priority: PacketPriority = PacketPriority.MEDIUM,
+    val ttl: Int = 8,
+    val createdAt: Long = System.currentTimeMillis(),
+    val status: MessageStatus = MessageStatus.QUEUED,
+    val retryCount: Int = 0,
+    val hopCount: Int = 0,
+    val isOutgoing: Boolean = true
+) {
+    companion object {
+        const val BROADCAST_DESTINATION = "BROADCAST"
+        const val DEFAULT_TTL = 8
+        const val MAX_RETRIES = 5
+    }
+
+    val isBroadcast: Boolean
+        get() = destinationId == BROADCAST_DESTINATION
+
+    val isSos: Boolean
+        get() = type == MessageType.SOS || priority == PacketPriority.HIGH
+}
