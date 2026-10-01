@@ -22,6 +22,11 @@ import com.example.mini_project.ui.screens.permissions.PermissionUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import com.example.mini_project.data.database.TrailMeshDatabase
+import com.example.mini_project.data.repository.MessageRepository
+import com.example.mini_project.data.repository.PeerRepository
+import com.example.mini_project.data.repository.RouteRepository
+import com.example.mini_project.data.repository.TrekRepository
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
@@ -33,9 +38,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val userPreferences = UserPreferences(application)
     val localNodeId: String = userPreferences.getNodeId()
 
+    val database = TrailMeshDatabase.getInstance(application)
+    val messageRepository = MessageRepository(database)
+    val peerRepository = PeerRepository(database)
+    val trekRepository = TrekRepository(database)
+    val routeRepository = RouteRepository(database)
+
     val peerManager = PeerManager(localNodeId = localNodeId, scope = viewModelScope)
 
     lateinit var bleManager: BleManager
+
 
     init {
         bleManager = BleManager(
@@ -94,13 +106,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     init {
+        // Load persisted messages and routes from local Room database
+        _messages.value = messageRepository.getAllMessages()
+        _routes.value = routeRepository.getAllValidRoutes()
+
         refreshPermissions()
 
-        // Sync topology when peers are discovered or lost
+        // Sync topology and persist peers
         peerManager.onPeerDiscovered = { peer ->
+            peerRepository.savePeer(peer)
             updatePeerAdjacency()
         }
         peerManager.onPeerLost = { lostPeerId ->
+            peerRepository.updateConnectionState(lostPeerId, ConnectionState.DISCONNECTED)
             updatePeerAdjacency()
         }
 
@@ -109,6 +127,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             startMeshRadio()
         }
     }
+
 
     fun refreshPermissions() {
         val granted = PermissionUtils.hasAllRequiredPermissions(getApplication())
@@ -191,6 +210,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         userPreferences.setSosActive(true)
         updateMeshBeacon()
+        messageRepository.saveMessage(sos)
         _messages.value = _messages.value + sos
     }
 
@@ -217,6 +237,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             status = MessageStatus.QUEUED,
             isOutgoing = true
         )
+        messageRepository.saveMessage(msg)
         _messages.value = _messages.value + msg
     }
 
@@ -226,6 +247,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateRoutes(newRoutes: List<Route>) {
         _routes.value = newRoutes
+        newRoutes.forEach { routeRepository.saveRoute(it) }
     }
 
     private fun handleIncomingMeshPacket(packet: MeshPacket, senderAddress: String) {
@@ -249,10 +271,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     hopCount = (Message.DEFAULT_TTL - packet.header.ttl.toInt()).coerceAtLeast(0),
                     isOutgoing = false
                 )
+                messageRepository.saveMessage(incomingMsg)
                 if (_messages.value.none { it.messageId == incomingMsg.messageId }) {
                     _messages.value = _messages.value + incomingMsg
                 }
             }
+
             else -> {
                 // Control packets
             }

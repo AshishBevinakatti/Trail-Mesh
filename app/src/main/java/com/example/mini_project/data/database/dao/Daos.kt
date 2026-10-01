@@ -1,0 +1,64 @@
+package com.example.mini_project.data.database.dao
+
+import com.example.mini_project.data.database.entity.AcknowledgementEntity
+import com.example.mini_project.data.database.entity.ImageChunkEntity
+import com.example.mini_project.data.database.entity.ImageTransferEntity
+import com.example.mini_project.data.database.entity.MessageEntity
+import com.example.mini_project.data.database.entity.PeerEntity
+import com.example.mini_project.data.database.entity.RouteEntity
+import com.example.mini_project.data.database.entity.TrekEntity
+
+interface TrekDao {
+    fun insertOrUpdate(trek: TrekEntity)
+    fun getTrekById(trekId: String): TrekEntity?
+    fun getAllTreks(): List<TrekEntity>
+    fun deleteTrek(trekId: String)
+}
+
+interface PeerDao {
+    fun insertOrUpdate(peer: PeerEntity)
+    fun getPeerById(peerId: String): PeerEntity?
+    fun getAllPeers(): List<PeerEntity>
+    fun getPeersByTrek(trekId: String): List<PeerEntity>
+    fun updateConnectionState(peerId: String, state: String)
+    fun updateLastSeen(peerId: String, lastSeen: Long, rssi: Int)
+    fun deletePeer(peerId: String)
+    fun deleteAllPeers()
+}
+
+interface MessageDao {
+    fun insertOrUpdate(message: MessageEntity)
+    fun getMessageById(messageId: String): MessageEntity?
+    fun getAllMessages(): List<MessageEntity>
+    fun getMessagesForConversation(peerId: String, localNodeId: String): List<MessageEntity>
+    fun getQueuedMessages(): List<MessageEntity>
+    fun getPendingRetryMessages(maxRetries: Int): List<MessageEntity>
+    fun updateMessageStatus(messageId: String, status: String, retryIncrement: Boolean = false)
+    fun deleteMessage(messageId: String)
+}
+
+interface RouteDao {
+    fun insertOrUpdate(route: RouteEntity)
+    fun getRoute(source: String, destination: String): RouteEntity?
+    fun getAllValidRoutes(currentTime: Long): List<RouteEntity>
+    fun invalidateRoute(source: String, destination: String)
+    fun invalidateAllRoutesThroughNode(nodeId: String)
+    fun deleteExpiredRoutes(currentTime: Long)
+}
+
+interface ImageTransferDao {
+    fun insertTransfer(transfer: ImageTransferEntity)
+    fun updateTransferStatus(transferId: String, status: String, receivedChunks: Int)
+    fun getTransferById(transferId: String): ImageTransferEntity?
+    fun getAllTransfers(): List<ImageTransferEntity>
+
+    fun insertChunk(chunk: ImageChunkEntity)
+    fun getChunksForTransfer(transferId: String): List<ImageChunkEntity>
+    fun getReceivedChunkIndices(transferId: String): List<Int>
+    fun deleteChunks(transferId: String)
+}
+
+interface AcknowledgementDao {
+    fun insert(ack: AcknowledgementEntity)
+    fun getAcksForMessage(messageId: String): List<AcknowledgementEntity>
+}

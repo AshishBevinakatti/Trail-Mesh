@@ -1,0 +1,614 @@
+package com.example.mini_project.data.database
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import com.example.mini_project.data.database.dao.AcknowledgementDao
+import com.example.mini_project.data.database.dao.ImageTransferDao
+import com.example.mini_project.data.database.dao.MessageDao
+import com.example.mini_project.data.database.dao.PeerDao
+import com.example.mini_project.data.database.dao.RouteDao
+import com.example.mini_project.data.database.dao.TrekDao
+import com.example.mini_project.data.database.entity.AcknowledgementEntity
+import com.example.mini_project.data.database.entity.ImageChunkEntity
+import com.example.mini_project.data.database.entity.ImageTransferEntity
+import com.example.mini_project.data.database.entity.MessageEntity
+import com.example.mini_project.data.database.entity.PeerEntity
+import com.example.mini_project.data.database.entity.RouteEntity
+import com.example.mini_project.data.database.entity.TrekEntity
+
+class TrailMeshDatabase private constructor(context: Context) :
+    SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
+
+    companion object {
+        const val DATABASE_NAME = "trailmesh.db"
+        const val DATABASE_VERSION = 1
+
+        @Volatile
+        private var INSTANCE: TrailMeshDatabase? = null
+
+        fun getInstance(context: Context): TrailMeshDatabase {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: TrailMeshDatabase(context.applicationContext).also { INSTANCE = it }
+            }
+        }
+    }
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        db.setForeignKeyConstraintsEnabled(true)
+    }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        // Treks Table
+        db.execSQL(
+            """
+            CREATE TABLE treks (
+                trekId TEXT PRIMARY KEY,
+                trekName TEXT NOT NULL,
+                creatorId TEXT NOT NULL,
+                createdAt INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                passkey TEXT
+            );
+            """.trimIndent()
+        )
+
+        // Peers Table
+        db.execSQL(
+            """
+            CREATE TABLE peers (
+                peerId TEXT PRIMARY KEY,
+                displayName TEXT NOT NULL,
+                trekId TEXT,
+                connectionState TEXT NOT NULL,
+                lastSeen INTEGER NOT NULL,
+                rssi INTEGER NOT NULL,
+                batteryLevel INTEGER,
+                bluetoothAddress TEXT
+            );
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX idx_peers_trek ON peers(trekId);")
+        db.execSQL("CREATE INDEX idx_peers_last_seen ON peers(lastSeen);")
+
+        // Messages Table
+        db.execSQL(
+            """
+            CREATE TABLE messages (
+                messageId TEXT PRIMARY KEY,
+                senderId TEXT NOT NULL,
+                senderName TEXT NOT NULL,
+                destinationId TEXT NOT NULL,
+                trekId TEXT NOT NULL,
+                type TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                priority INTEGER NOT NULL,
+                ttl INTEGER NOT NULL,
+                createdAt INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                retryCount INTEGER NOT NULL,
+                hopCount INTEGER NOT NULL,
+                isOutgoing INTEGER NOT NULL
+            );
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX idx_messages_trek ON messages(trekId);")
+        db.execSQL("CREATE INDEX idx_messages_dest ON messages(destinationId);")
+        db.execSQL("CREATE INDEX idx_messages_status ON messages(status);")
+        db.execSQL("CREATE INDEX idx_messages_priority ON messages(priority);")
+
+        // Routes Table
+        db.execSQL(
+            """
+            CREATE TABLE routes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source TEXT NOT NULL,
+                destination TEXT NOT NULL,
+                pathJson TEXT NOT NULL,
+                hopCount INTEGER NOT NULL,
+                createdAt INTEGER NOT NULL,
+                expiresAt INTEGER NOT NULL,
+                isValid INTEGER NOT NULL,
+                UNIQUE(source, destination)
+            );
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX idx_routes_expires ON routes(expiresAt);")
+
+        // Image Transfers Table
+        db.execSQL(
+            """
+            CREATE TABLE image_transfers (
+                transferId TEXT PRIMARY KEY,
+                messageId TEXT NOT NULL,
+                senderId TEXT NOT NULL,
+                receiverId TEXT NOT NULL,
+                trekId TEXT NOT NULL,
+                totalChunks INTEGER NOT NULL,
+                receivedChunks INTEGER NOT NULL,
+                checksum TEXT NOT NULL,
+                status TEXT NOT NULL,
+                filePath TEXT,
+                mimeType TEXT NOT NULL,
+                totalBytes INTEGER NOT NULL,
+                createdAt INTEGER NOT NULL
+            );
+            """.trimIndent()
+        )
+
+        // Image Chunks Table
+        db.execSQL(
+            """
+            CREATE TABLE image_chunks (
+                chunkId TEXT PRIMARY KEY,
+                transferId TEXT NOT NULL,
+                sequenceNumber INTEGER NOT NULL,
+                totalChunks INTEGER NOT NULL,
+                payload BLOB NOT NULL,
+                checksum INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                UNIQUE(transferId, sequenceNumber),
+                FOREIGN KEY (transferId) REFERENCES image_transfers(transferId) ON DELETE CASCADE
+            );
+            """.trimIndent()
+        )
+
+        // Acknowledgements Table
+        db.execSQL(
+            """
+            CREATE TABLE acknowledgements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                messageId TEXT NOT NULL,
+                senderId TEXT NOT NULL,
+                receiverId TEXT NOT NULL,
+                isEndToEnd INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                timestamp INTEGER NOT NULL
+            );
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX idx_acks_msg ON acknowledgements(messageId);")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        db.execSQL("DROP TABLE IF EXISTS acknowledgements")
+        db.execSQL("DROP TABLE IF EXISTS image_chunks")
+        db.execSQL("DROP TABLE IF EXISTS image_transfers")
+        db.execSQL("DROP TABLE IF EXISTS routes")
+        db.execSQL("DROP TABLE IF EXISTS messages")
+        db.execSQL("DROP TABLE IF EXISTS peers")
+        db.execSQL("DROP TABLE IF EXISTS treks")
+        onCreate(db)
+    }
+
+    fun <T> withTransaction(block: (SQLiteDatabase) -> T): T {
+        val db = writableDatabase
+        db.beginTransaction()
+        return try {
+            val result = block(db)
+            db.setTransactionSuccessful()
+            result
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    val trekDao: TrekDao = object : TrekDao {
+        override fun insertOrUpdate(trek: TrekEntity) {
+            val values = ContentValues().apply {
+                put("trekId", trek.trekId)
+                put("trekName", trek.trekName)
+                put("creatorId", trek.creatorId)
+                put("createdAt", trek.createdAt)
+                put("status", trek.status)
+                put("passkey", trek.passkey)
+            }
+            writableDatabase.insertWithOnConflict("treks", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+
+        override fun getTrekById(trekId: String): TrekEntity? {
+            val cursor = readableDatabase.query("treks", null, "trekId = ?", arrayOf(trekId), null, null, null)
+            return cursor.use { if (it.moveToFirst()) cursorToTrek(it) else null }
+        }
+
+        override fun getAllTreks(): List<TrekEntity> {
+            val list = mutableListOf<TrekEntity>()
+            val cursor = readableDatabase.query("treks", null, null, null, null, null, "createdAt DESC")
+            cursor.use { while (it.moveToNext()) list.add(cursorToTrek(it)) }
+            return list
+        }
+
+        override fun deleteTrek(trekId: String) {
+            writableDatabase.delete("treks", "trekId = ?", arrayOf(trekId))
+        }
+
+        private fun cursorToTrek(c: Cursor) = TrekEntity(
+            trekId = c.getString(c.getColumnIndexOrThrow("trekId")),
+            trekName = c.getString(c.getColumnIndexOrThrow("trekName")),
+            creatorId = c.getString(c.getColumnIndexOrThrow("creatorId")),
+            createdAt = c.getLong(c.getColumnIndexOrThrow("createdAt")),
+            status = c.getString(c.getColumnIndexOrThrow("status")),
+            passkey = if (c.isNull(c.getColumnIndexOrThrow("passkey"))) null else c.getString(c.getColumnIndexOrThrow("passkey"))
+        )
+    }
+
+    val peerDao: PeerDao = object : PeerDao {
+        override fun insertOrUpdate(peer: PeerEntity) {
+            val values = ContentValues().apply {
+                put("peerId", peer.peerId)
+                put("displayName", peer.displayName)
+                put("trekId", peer.trekId)
+                put("connectionState", peer.connectionState)
+                put("lastSeen", peer.lastSeen)
+                put("rssi", peer.rssi)
+                put("batteryLevel", peer.batteryLevel)
+                put("bluetoothAddress", peer.bluetoothAddress)
+            }
+            writableDatabase.insertWithOnConflict("peers", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+
+        override fun getPeerById(peerId: String): PeerEntity? {
+            val cursor = readableDatabase.query("peers", null, "peerId = ?", arrayOf(peerId), null, null, null)
+            return cursor.use { if (it.moveToFirst()) cursorToPeer(it) else null }
+        }
+
+        override fun getAllPeers(): List<PeerEntity> {
+            val list = mutableListOf<PeerEntity>()
+            val cursor = readableDatabase.query("peers", null, null, null, null, null, "lastSeen DESC")
+            cursor.use { while (it.moveToNext()) list.add(cursorToPeer(it)) }
+            return list
+        }
+
+        override fun getPeersByTrek(trekId: String): List<PeerEntity> {
+            val list = mutableListOf<PeerEntity>()
+            val cursor = readableDatabase.query("peers", null, "trekId = ?", arrayOf(trekId), null, null, "lastSeen DESC")
+            cursor.use { while (it.moveToNext()) list.add(cursorToPeer(it)) }
+            return list
+        }
+
+        override fun updateConnectionState(peerId: String, state: String) {
+            val values = ContentValues().apply { put("connectionState", state) }
+            writableDatabase.update("peers", values, "peerId = ?", arrayOf(peerId))
+        }
+
+        override fun updateLastSeen(peerId: String, lastSeen: Long, rssi: Int) {
+            val values = ContentValues().apply {
+                put("lastSeen", lastSeen)
+                put("rssi", rssi)
+            }
+            writableDatabase.update("peers", values, "peerId = ?", arrayOf(peerId))
+        }
+
+        override fun deletePeer(peerId: String) {
+            writableDatabase.delete("peers", "peerId = ?", arrayOf(peerId))
+        }
+
+        override fun deleteAllPeers() {
+            writableDatabase.delete("peers", null, null)
+        }
+
+        private fun cursorToPeer(c: Cursor) = PeerEntity(
+            peerId = c.getString(c.getColumnIndexOrThrow("peerId")),
+            displayName = c.getString(c.getColumnIndexOrThrow("displayName")),
+            trekId = if (c.isNull(c.getColumnIndexOrThrow("trekId"))) null else c.getString(c.getColumnIndexOrThrow("trekId")),
+            connectionState = c.getString(c.getColumnIndexOrThrow("connectionState")),
+            lastSeen = c.getLong(c.getColumnIndexOrThrow("lastSeen")),
+            rssi = c.getInt(c.getColumnIndexOrThrow("rssi")),
+            batteryLevel = if (c.isNull(c.getColumnIndexOrThrow("batteryLevel"))) null else c.getInt(c.getColumnIndexOrThrow("batteryLevel")),
+            bluetoothAddress = if (c.isNull(c.getColumnIndexOrThrow("bluetoothAddress"))) null else c.getString(c.getColumnIndexOrThrow("bluetoothAddress"))
+        )
+    }
+
+    val messageDao: MessageDao = object : MessageDao {
+        override fun insertOrUpdate(message: MessageEntity) {
+            val values = ContentValues().apply {
+                put("messageId", message.messageId)
+                put("senderId", message.senderId)
+                put("senderName", message.senderName)
+                put("destinationId", message.destinationId)
+                put("trekId", message.trekId)
+                put("type", message.type)
+                put("payload", message.payload)
+                put("priority", message.priority)
+                put("ttl", message.ttl)
+                put("createdAt", message.createdAt)
+                put("status", message.status)
+                put("retryCount", message.retryCount)
+                put("hopCount", message.hopCount)
+                put("isOutgoing", if (message.isOutgoing) 1 else 0)
+            }
+            writableDatabase.insertWithOnConflict("messages", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+
+        override fun getMessageById(messageId: String): MessageEntity? {
+            val cursor = readableDatabase.query("messages", null, "messageId = ?", arrayOf(messageId), null, null, null)
+            return cursor.use { if (it.moveToFirst()) cursorToMessage(it) else null }
+        }
+
+        override fun getAllMessages(): List<MessageEntity> {
+            val list = mutableListOf<MessageEntity>()
+            val cursor = readableDatabase.query("messages", null, null, null, null, null, "createdAt ASC")
+            cursor.use { while (it.moveToNext()) list.add(cursorToMessage(it)) }
+            return list
+        }
+
+        override fun getMessagesForConversation(peerId: String, localNodeId: String): List<MessageEntity> {
+            val list = mutableListOf<MessageEntity>()
+            val sql = """
+                SELECT * FROM messages 
+                WHERE (destinationId = ? AND senderId = ?) 
+                   OR (destinationId = ? AND senderId = ?) 
+                   OR (destinationId = 'BROADCAST')
+                ORDER BY createdAt ASC
+            """.trimIndent()
+            val cursor = readableDatabase.rawQuery(sql, arrayOf(peerId, localNodeId, localNodeId, peerId))
+            cursor.use { while (it.moveToNext()) list.add(cursorToMessage(it)) }
+            return list
+        }
+
+        override fun getQueuedMessages(): List<MessageEntity> {
+            val list = mutableListOf<MessageEntity>()
+            val cursor = readableDatabase.query("messages", null, "status = 'QUEUED'", null, null, null, "priority DESC, createdAt ASC")
+            cursor.use { while (it.moveToNext()) list.add(cursorToMessage(it)) }
+            return list
+        }
+
+        override fun getPendingRetryMessages(maxRetries: Int): List<MessageEntity> {
+            val list = mutableListOf<MessageEntity>()
+            val cursor = readableDatabase.query(
+                "messages",
+                null,
+                "(status = 'QUEUED' OR status = 'RETRYING') AND retryCount < ?",
+                arrayOf(maxRetries.toString()),
+                null,
+                null,
+                "priority DESC, createdAt ASC"
+            )
+            cursor.use { while (it.moveToNext()) list.add(cursorToMessage(it)) }
+            return list
+        }
+
+        override fun updateMessageStatus(messageId: String, status: String, retryIncrement: Boolean) {
+            val sql = if (retryIncrement) {
+                "UPDATE messages SET status = ?, retryCount = retryCount + 1 WHERE messageId = ?"
+            } else {
+                "UPDATE messages SET status = ? WHERE messageId = ?"
+            }
+            writableDatabase.execSQL(sql, arrayOf(status, messageId))
+        }
+
+        override fun deleteMessage(messageId: String) {
+            writableDatabase.delete("messages", "messageId = ?", arrayOf(messageId))
+        }
+
+        private fun cursorToMessage(c: Cursor) = MessageEntity(
+            messageId = c.getString(c.getColumnIndexOrThrow("messageId")),
+            senderId = c.getString(c.getColumnIndexOrThrow("senderId")),
+            senderName = c.getString(c.getColumnIndexOrThrow("senderName")),
+            destinationId = c.getString(c.getColumnIndexOrThrow("destinationId")),
+            trekId = c.getString(c.getColumnIndexOrThrow("trekId")),
+            type = c.getString(c.getColumnIndexOrThrow("type")),
+            payload = c.getString(c.getColumnIndexOrThrow("payload")),
+            priority = c.getInt(c.getColumnIndexOrThrow("priority")),
+            ttl = c.getInt(c.getColumnIndexOrThrow("ttl")),
+            createdAt = c.getLong(c.getColumnIndexOrThrow("createdAt")),
+            status = c.getString(c.getColumnIndexOrThrow("status")),
+            retryCount = c.getInt(c.getColumnIndexOrThrow("retryCount")),
+            hopCount = c.getInt(c.getColumnIndexOrThrow("hopCount")),
+            isOutgoing = c.getInt(c.getColumnIndexOrThrow("isOutgoing")) == 1
+        )
+    }
+
+    val routeDao: RouteDao = object : RouteDao {
+        override fun insertOrUpdate(route: RouteEntity) {
+            val values = ContentValues().apply {
+                put("source", route.source)
+                put("destination", route.destination)
+                put("pathJson", route.pathJson)
+                put("hopCount", route.hopCount)
+                put("createdAt", route.createdAt)
+                put("expiresAt", route.expiresAt)
+                put("isValid", if (route.isValid) 1 else 0)
+            }
+            writableDatabase.insertWithOnConflict("routes", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+
+        override fun getRoute(source: String, destination: String): RouteEntity? {
+            val cursor = readableDatabase.query(
+                "routes",
+                null,
+                "source = ? AND destination = ? AND isValid = 1",
+                arrayOf(source, destination),
+                null,
+                null,
+                null
+            )
+            return cursor.use { if (it.moveToFirst()) cursorToRoute(it) else null }
+        }
+
+        override fun getAllValidRoutes(currentTime: Long): List<RouteEntity> {
+            val list = mutableListOf<RouteEntity>()
+            val cursor = readableDatabase.query(
+                "routes",
+                null,
+                "isValid = 1 AND expiresAt > ?",
+                arrayOf(currentTime.toString()),
+                null,
+                null,
+                "hopCount ASC"
+            )
+            cursor.use { while (it.moveToNext()) list.add(cursorToRoute(it)) }
+            return list
+        }
+
+        override fun invalidateRoute(source: String, destination: String) {
+            val values = ContentValues().apply { put("isValid", 0) }
+            writableDatabase.update("routes", values, "source = ? AND destination = ?", arrayOf(source, destination))
+        }
+
+        override fun invalidateAllRoutesThroughNode(nodeId: String) {
+            val cursor = readableDatabase.query("routes", null, "isValid = 1", null, null, null, null)
+            cursor.use {
+                while (it.moveToNext()) {
+                    val path = it.getString(it.getColumnIndexOrThrow("pathJson"))
+                    if (path.contains(nodeId)) {
+                        val src = it.getString(it.getColumnIndexOrThrow("source"))
+                        val dst = it.getString(it.getColumnIndexOrThrow("destination"))
+                        invalidateRoute(src, dst)
+                    }
+                }
+            }
+        }
+
+        override fun deleteExpiredRoutes(currentTime: Long) {
+            writableDatabase.delete("routes", "expiresAt <= ?", arrayOf(currentTime.toString()))
+        }
+
+        private fun cursorToRoute(c: Cursor) = RouteEntity(
+            id = c.getLong(c.getColumnIndexOrThrow("id")),
+            source = c.getString(c.getColumnIndexOrThrow("source")),
+            destination = c.getString(c.getColumnIndexOrThrow("destination")),
+            pathJson = c.getString(c.getColumnIndexOrThrow("pathJson")),
+            hopCount = c.getInt(c.getColumnIndexOrThrow("hopCount")),
+            createdAt = c.getLong(c.getColumnIndexOrThrow("createdAt")),
+            expiresAt = c.getLong(c.getColumnIndexOrThrow("expiresAt")),
+            isValid = c.getInt(c.getColumnIndexOrThrow("isValid")) == 1
+        )
+    }
+
+    val imageTransferDao: ImageTransferDao = object : ImageTransferDao {
+        override fun insertTransfer(transfer: ImageTransferEntity) {
+            val values = ContentValues().apply {
+                put("transferId", transfer.transferId)
+                put("messageId", transfer.messageId)
+                put("senderId", transfer.senderId)
+                put("receiverId", transfer.receiverId)
+                put("trekId", transfer.trekId)
+                put("totalChunks", transfer.totalChunks)
+                put("receivedChunks", transfer.receivedChunks)
+                put("checksum", transfer.checksum)
+                put("status", transfer.status)
+                put("filePath", transfer.filePath)
+                put("mimeType", transfer.mimeType)
+                put("totalBytes", transfer.totalBytes)
+                put("createdAt", transfer.createdAt)
+            }
+            writableDatabase.insertWithOnConflict("image_transfers", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+
+        override fun updateTransferStatus(transferId: String, status: String, receivedChunks: Int) {
+            val values = ContentValues().apply {
+                put("status", status)
+                put("receivedChunks", receivedChunks)
+            }
+            writableDatabase.update("image_transfers", values, "transferId = ?", arrayOf(transferId))
+        }
+
+        override fun getTransferById(transferId: String): ImageTransferEntity? {
+            val cursor = readableDatabase.query("image_transfers", null, "transferId = ?", arrayOf(transferId), null, null, null)
+            return cursor.use { if (it.moveToFirst()) cursorToTransfer(it) else null }
+        }
+
+        override fun getAllTransfers(): List<ImageTransferEntity> {
+            val list = mutableListOf<ImageTransferEntity>()
+            val cursor = readableDatabase.query("image_transfers", null, null, null, null, null, "createdAt DESC")
+            cursor.use { while (it.moveToNext()) list.add(cursorToTransfer(it)) }
+            return list
+        }
+
+        override fun insertChunk(chunk: ImageChunkEntity) {
+            val values = ContentValues().apply {
+                put("chunkId", chunk.chunkId)
+                put("transferId", chunk.transferId)
+                put("sequenceNumber", chunk.sequenceNumber)
+                put("totalChunks", chunk.totalChunks)
+                put("payload", chunk.payload)
+                put("checksum", chunk.checksum)
+                put("status", chunk.status)
+            }
+            writableDatabase.insertWithOnConflict("image_chunks", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+
+        override fun getChunksForTransfer(transferId: String): List<ImageChunkEntity> {
+            val list = mutableListOf<ImageChunkEntity>()
+            val cursor = readableDatabase.query("image_chunks", null, "transferId = ?", arrayOf(transferId), null, null, "sequenceNumber ASC")
+            cursor.use { while (it.moveToNext()) list.add(cursorToChunk(it)) }
+            return list
+        }
+
+        override fun getReceivedChunkIndices(transferId: String): List<Int> {
+            val list = mutableListOf<Int>()
+            val cursor = readableDatabase.query("image_chunks", arrayOf("sequenceNumber"), "transferId = ?", arrayOf(transferId), null, null, "sequenceNumber ASC")
+            cursor.use { while (it.moveToNext()) list.add(it.getInt(0)) }
+            return list
+        }
+
+        override fun deleteChunks(transferId: String) {
+            writableDatabase.delete("image_chunks", "transferId = ?", arrayOf(transferId))
+        }
+
+        private fun cursorToTransfer(c: Cursor) = ImageTransferEntity(
+            transferId = c.getString(c.getColumnIndexOrThrow("transferId")),
+            messageId = c.getString(c.getColumnIndexOrThrow("messageId")),
+            senderId = c.getString(c.getColumnIndexOrThrow("senderId")),
+            receiverId = c.getString(c.getColumnIndexOrThrow("receiverId")),
+            trekId = c.getString(c.getColumnIndexOrThrow("trekId")),
+            totalChunks = c.getInt(c.getColumnIndexOrThrow("totalChunks")),
+            receivedChunks = c.getInt(c.getColumnIndexOrThrow("receivedChunks")),
+            checksum = c.getString(c.getColumnIndexOrThrow("checksum")),
+            status = c.getString(c.getColumnIndexOrThrow("status")),
+            filePath = if (c.isNull(c.getColumnIndexOrThrow("filePath"))) null else c.getString(c.getColumnIndexOrThrow("filePath")),
+            mimeType = c.getString(c.getColumnIndexOrThrow("mimeType")),
+            totalBytes = c.getLong(c.getColumnIndexOrThrow("totalBytes")),
+            createdAt = c.getLong(c.getColumnIndexOrThrow("createdAt"))
+        )
+
+        private fun cursorToChunk(c: Cursor) = ImageChunkEntity(
+            chunkId = c.getString(c.getColumnIndexOrThrow("chunkId")),
+            transferId = c.getString(c.getColumnIndexOrThrow("transferId")),
+            sequenceNumber = c.getInt(c.getColumnIndexOrThrow("sequenceNumber")),
+            totalChunks = c.getInt(c.getColumnIndexOrThrow("totalChunks")),
+            payload = c.getBlob(c.getColumnIndexOrThrow("payload")),
+            checksum = c.getLong(c.getColumnIndexOrThrow("checksum")),
+            status = c.getString(c.getColumnIndexOrThrow("status"))
+        )
+    }
+
+    val acknowledgementDao: AcknowledgementDao = object : AcknowledgementDao {
+        override fun insert(ack: AcknowledgementEntity) {
+            val values = ContentValues().apply {
+                put("messageId", ack.messageId)
+                put("senderId", ack.senderId)
+                put("receiverId", ack.receiverId)
+                put("isEndToEnd", if (ack.isEndToEnd) 1 else 0)
+                put("status", ack.status)
+                put("timestamp", ack.timestamp)
+            }
+            writableDatabase.insert("acknowledgements", null, values)
+        }
+
+        override fun getAcksForMessage(messageId: String): List<AcknowledgementEntity> {
+            val list = mutableListOf<AcknowledgementEntity>()
+            val cursor = readableDatabase.query("acknowledgements", null, "messageId = ?", arrayOf(messageId), null, null, "timestamp ASC")
+            cursor.use {
+                while (it.moveToNext()) {
+                    list.add(
+                        AcknowledgementEntity(
+                            id = it.getLong(it.getColumnIndexOrThrow("id")),
+                            messageId = it.getString(it.getColumnIndexOrThrow("messageId")),
+                            senderId = it.getString(it.getColumnIndexOrThrow("senderId")),
+                            receiverId = it.getString(it.getColumnIndexOrThrow("receiverId")),
+                            isEndToEnd = it.getInt(it.getColumnIndexOrThrow("isEndToEnd")) == 1,
+                            status = it.getString(it.getColumnIndexOrThrow("status")),
+                            timestamp = it.getLong(it.getColumnIndexOrThrow("timestamp"))
+                        )
+                    )
+                }
+            }
+            return list
+        }
+    }
+}
