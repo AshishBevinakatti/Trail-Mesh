@@ -50,37 +50,37 @@ class PeerRepository(private val database: TrailMeshDatabase) {
     }
 }
 
-class MessageRepository(private val database: TrailMeshDatabase) {
-    fun saveMessage(message: Message) {
-        database.messageDao.insertOrUpdate(MessageEntity.fromDomain(message))
+open class MessageRepository(private val database: TrailMeshDatabase? = null) {
+    open fun saveMessage(message: Message) {
+        database?.messageDao?.insertOrUpdate(MessageEntity.fromDomain(message))
     }
 
-    fun getMessage(messageId: String): Message? {
-        return database.messageDao.getMessageById(messageId)?.toDomain()
+    open fun getMessage(messageId: String): Message? {
+        return database?.messageDao?.getMessageById(messageId)?.toDomain()
     }
 
-    fun getAllMessages(): List<Message> {
-        return database.messageDao.getAllMessages().map { it.toDomain() }
+    open fun getAllMessages(): List<Message> {
+        return database?.messageDao?.getAllMessages()?.map { it.toDomain() } ?: emptyList()
     }
 
-    fun getConversation(peerId: String, localNodeId: String): List<Message> {
-        return database.messageDao.getMessagesForConversation(peerId, localNodeId).map { it.toDomain() }
+    open fun getConversation(peerId: String, localNodeId: String): List<Message> {
+        return database?.messageDao?.getMessagesForConversation(peerId, localNodeId)?.map { it.toDomain() } ?: emptyList()
     }
 
-    fun getQueuedMessages(): List<Message> {
-        return database.messageDao.getQueuedMessages().map { it.toDomain() }
+    open fun getQueuedMessages(): List<Message> {
+        return database?.messageDao?.getQueuedMessages()?.map { it.toDomain() } ?: emptyList()
     }
 
-    fun getPendingRetryMessages(maxRetries: Int = Message.MAX_RETRIES): List<Message> {
-        return database.messageDao.getPendingRetryMessages(maxRetries).map { it.toDomain() }
+    open fun getPendingRetryMessages(maxRetries: Int = Message.MAX_RETRIES): List<Message> {
+        return database?.messageDao?.getPendingRetryMessages(maxRetries)?.map { it.toDomain() } ?: emptyList()
     }
 
-    fun updateMessageStatus(messageId: String, status: MessageStatus, retryIncrement: Boolean = false) {
-        database.messageDao.updateMessageStatus(messageId, status.name, retryIncrement)
+    open fun updateMessageStatus(messageId: String, status: MessageStatus, retryIncrement: Boolean = false) {
+        database?.messageDao?.updateMessageStatus(messageId, status.name, retryIncrement)
     }
 
-    fun recordHopAck(messageId: String, relayId: String, receiverId: String) {
-        database.withTransaction {
+    open fun recordHopAck(messageId: String, relayId: String, receiverId: String) {
+        database?.withTransaction {
             database.acknowledgementDao.insert(
                 AcknowledgementEntity(
                     messageId = messageId,
@@ -95,8 +95,8 @@ class MessageRepository(private val database: TrailMeshDatabase) {
         }
     }
 
-    fun recordDeliveryAck(messageId: String, destinationId: String, receiverId: String) {
-        database.withTransaction {
+    open fun recordDeliveryAck(messageId: String, destinationId: String, receiverId: String) {
+        database?.withTransaction {
             database.acknowledgementDao.insert(
                 AcknowledgementEntity(
                     messageId = messageId,
@@ -111,6 +111,7 @@ class MessageRepository(private val database: TrailMeshDatabase) {
         }
     }
 }
+
 
 class RouteRepository(private val database: TrailMeshDatabase) {
     fun saveRoute(route: Route) {
