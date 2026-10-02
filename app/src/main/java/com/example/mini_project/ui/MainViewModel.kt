@@ -37,12 +37,18 @@ import com.example.mini_project.transfer.image.ImageChunker
 import com.example.mini_project.transfer.image.ImageReassembler
 import com.example.mini_project.transfer.scheduler.PriorityPacketScheduler
 import com.example.mini_project.ui.screens.permissions.PermissionUtils
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -532,15 +538,98 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---- SOS alarm control (stoppable ringtone + tracked notifications) ----
+    private var activeSosRingtone: android.media.Ringtone? = null
+    private var sosAlarmStopJob: kotlinx.coroutines.Job? = null
+    private val activeSosNotificationIds = mutableSetOf<Int>()
+
+    companion object {
+        const val SOS_ALARM_TIMEOUT_MS = 90_000L
+        const val SOS_ACTION_VIEW = "sos_view"
+        const val SOS_ACTION_MUTE = "sos_mute"
+        const val SOS_ACTION_REPLY = "sos_reply"
+        const val EXTRA_SOS_ACTION = "extra_sos_action"
+        const val EXTRA_SOS_ALERT_ID = "extra_sos_alert_id"
+        const val EXTRA_SOS_SENDER_ID = "extra_sos_sender_id"
+    }
+
+    private val _sosNavEvent = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val sosNavEvent: kotlinx.coroutines.flow.SharedFlow<String> = _sosNavEvent.asSharedFlow()
+
+    /** Stop any ringing SOS tone, its auto-stop timer and tracked notifications. */
+    fun stopSosAlarm() {
+        try { sosAlarmStopJob?.cancel() } catch (e: Exception) {}
+        sosAlarmStopJob = null
+        try {
+            activeSosRingtone?.let { if (it.isPlaying) it.stop() }
+        } catch (e: Exception) {
+            android.util.Log.w("MainViewModel", "[SOS] ringtone stop failed: ${e.message}")
+        }
+        activeSosRingtone = null
+        try {
+            val nm = androidx.core.app.NotificationManagerCompat.from(getApplication())
+            activeSosNotificationIds.toList().forEach { nm.cancel(it) }
+            activeSosNotificationIds.clear()
+        } catch (e: Exception) {
+            android.util.Log.w("MainViewModel", "[SOS] notification cancel failed: ${e.message}")
+        }
+    }
+
+    fun cancelSosNotification(alertId: String) {
+        try {
+            androidx.core.app.NotificationManagerCompat.from(getApplication()).cancel(alertId.hashCode())
+            activeSosNotificationIds.remove(alertId.hashCode())
+        } catch (e: Exception) {}
+    }
+
+    /**
+     * Handle a notification tap / action button. Called from MainActivity for
+     * both cold-start and onNewIntent (singleTop) deliveries.
+     */
+    fun handleSosNotificationAction(action: String?, alertId: String?, senderId: String?) {
+        when (action) {
+            SOS_ACTION_MUTE -> {
+                if (!alertId.isNullOrBlank()) cancelSosNotification(alertId)
+                if (activeSosNotificationIds.isEmpty()) stopSosAlarm() else stopSosAlarmSoundOnly()
+            }
+            SOS_ACTION_REPLY -> {
+                if (!alertId.isNullOrBlank()) cancelSosNotification(alertId)
+                stopSosAlarmSoundOnly()
+                if (!senderId.isNullOrBlank()) {
+                    sendTextMessage(senderId.trim(), "I'm coming to help — stay where you are!")
+                    _sosNavEvent.tryEmit("chat/${senderId.trim()}")
+                } else {
+                    _sosNavEvent.tryEmit("sos")
+                }
+            }
+            else -> { // SOS_ACTION_VIEW or plain content tap
+                stopSosAlarm()
+                _sosNavEvent.tryEmit("sos")
+            }
+        }
+    }
+
+    private fun stopSosAlarmSoundOnly() {
+        try { sosAlarmStopJob?.cancel() } catch (e: Exception) {}
+        sosAlarmStopJob = null
+        try {
+            activeSosRingtone?.let { if (it.isPlaying) it.stop() }
+        } catch (e: Exception) {}
+        activeSosRingtone = null
+    }
+
     /**
      * Loud SOS alarm: system notification (HIGH channel) + SOS vibration
      * pattern (... --- ...) + alarm ringtone. Runs on the BLE callback thread,
      * so everything is guarded — an alarm failure must never break packet flow.
      */
     private fun triggerSosAlarm(alert: com.example.mini_project.sos.DistressAlert) {
+        // Never overlap tones: a second SOS restarts (not stacks) the alarm.
+        stopSosAlarmSoundOnly()
         try {
             val app = getApplication<Application>()
             val senderLabel = alert.senderName.ifBlank { alert.senderId }
+            val notifId = alert.alertId.hashCode()
 
             // 1. System notification on a dedicated HIGH-importance channel
             try {
@@ -555,14 +644,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         ).apply { description = "Distress alerts from trek members" }
                     )
                 }
-                val openApp = android.app.PendingIntent.getActivity(
-                    app,
-                    alert.alertId.hashCode(),
-                    android.content.Intent(app, com.example.mini_project.MainActivity::class.java),
-                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or
-                        (if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
-                            android.app.PendingIntent.FLAG_IMMUTABLE else 0)
-                )
+                // Resume (don't restart) the existing task: singleTop + CLEAR_TOP.
+                // Extras route the tap in MainActivity.onNewIntent/onCreate.
+                val mutFlag = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
+                    android.app.PendingIntent.FLAG_IMMUTABLE else 0
+                fun sosIntent(action: String, requestCode: Int): android.app.PendingIntent {
+                    val i = android.content.Intent(app, com.example.mini_project.MainActivity::class.java)
+                        .setAction("com.example.mini_project.SOS_$action")
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        .putExtra(EXTRA_SOS_ACTION, action)
+                        .putExtra(EXTRA_SOS_ALERT_ID, alert.alertId)
+                        .putExtra(EXTRA_SOS_SENDER_ID, alert.senderId)
+                    return android.app.PendingIntent.getActivity(
+                        app, requestCode, i,
+                        android.app.PendingIntent.FLAG_UPDATE_CURRENT or mutFlag
+                    )
+                }
                 val notification = androidx.core.app.NotificationCompat.Builder(app, channelId)
                     .setSmallIcon(com.example.mini_project.R.mipmap.ic_launcher)
                     .setContentTitle("SOS from $senderLabel")
@@ -571,15 +668,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     .setPriority(androidx.core.app.NotificationCompat.PRIORITY_MAX)
                     .setCategory(androidx.core.app.NotificationCompat.CATEGORY_ALARM)
                     .setAutoCancel(true)
-                    .setContentIntent(openApp)
+                    .setOngoing(false)
+                    .setContentIntent(sosIntent(SOS_ACTION_VIEW, notifId))
+                    .addAction(0, "I'm coming", sosIntent(SOS_ACTION_REPLY, notifId + 1))
+                    .addAction(0, "Mute alarm", sosIntent(SOS_ACTION_MUTE, notifId + 2))
                     .build()
                 val canNotify = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
                     androidx.core.content.ContextCompat.checkSelfPermission(
                         app, android.Manifest.permission.POST_NOTIFICATIONS
                     ) == android.content.pm.PackageManager.PERMISSION_GRANTED
                 if (canNotify) {
-                    androidx.core.app.NotificationManagerCompat.from(app)
-                        .notify(alert.alertId.hashCode(), notification)
+                    androidx.core.app.NotificationManagerCompat.from(app).notify(notifId, notification)
+                    activeSosNotificationIds.add(notifId)
                 } else {
                     android.util.Log.w("MainViewModel", "[SOS] POST_NOTIFICATIONS not granted, skipping system notification (vibrate+sound still fire)")
                 }
@@ -609,11 +709,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 android.util.Log.w("MainViewModel", "[SOS] vibration failed: ${e.message}")
             }
 
-            // 3. Alarm ringtone (falls back to notification sound)
+            // 3. Alarm ringtone (falls back to notification sound).
+            // Held in activeSosRingtone so any action / timeout can stop it.
             try {
                 val uri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM)
                     ?: android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
-                uri?.let { android.media.RingtoneManager.getRingtone(app, it)?.play() }
+                val tone = uri?.let { android.media.RingtoneManager.getRingtone(app, it) }
+                if (tone != null) {
+                    activeSosRingtone = tone
+                    tone.play()
+                    sosAlarmStopJob = viewModelScope.launch {
+                        kotlinx.coroutines.delay(SOS_ALARM_TIMEOUT_MS)
+                        android.util.Log.d("MainViewModel", "[SOS] alarm auto-stop after timeout")
+                        stopSosAlarm()
+                    }
+                }
             } catch (e: Exception) {
                 android.util.Log.w("MainViewModel", "[SOS] ringtone failed: ${e.message}")
             }
@@ -624,6 +734,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        stopSosAlarm()
         batteryOptimizer.unregister()
         packetScheduler.stop()
         sosManager.clear()

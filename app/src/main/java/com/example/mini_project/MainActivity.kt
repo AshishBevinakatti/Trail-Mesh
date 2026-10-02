@@ -1,5 +1,6 @@
 package com.example.mini_project
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -35,6 +36,26 @@ class MainActivity : ComponentActivity() {
                 MainAppScreen(viewModel = viewModel)
             }
         }
+        // Cold start from an SOS notification action/tap carries routing extras.
+        handleSosIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // singleTop: resumes the existing task instead of restarting the app.
+        setIntent(intent)
+        handleSosIntent(intent)
+    }
+
+    private fun handleSosIntent(intent: Intent?) {
+        val action = intent?.getStringExtra(MainViewModel.EXTRA_SOS_ACTION) ?: return
+        // Consume so rotation / onResume re-delivery doesn't retrigger.
+        intent.removeExtra(MainViewModel.EXTRA_SOS_ACTION)
+        viewModel.handleSosNotificationAction(
+            action,
+            intent.getStringExtra(MainViewModel.EXTRA_SOS_ALERT_ID),
+            intent.getStringExtra(MainViewModel.EXTRA_SOS_SENDER_ID)
+        )
     }
 
     override fun onResume() {
@@ -48,6 +69,21 @@ fun MainAppScreen(viewModel: MainViewModel) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+
+    // SOS notification actions (View / I'm coming) route here from MainActivity.
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        viewModel.sosNavEvent.collect { route ->
+            try {
+                if (route == "sos") {
+                    navController.navigate(Screen.Sos.route) { launchSingleTop = true }
+                } else if (route.startsWith("chat/")) {
+                    navController.navigate(route) { launchSingleTop = true }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("MainApp", "SOS nav failed for $route: ${e.message}")
+            }
+        }
+    }
 
     // Showcase 5-tab bottom navigation visibility
     val isBottomBarVisible = when (currentRoute) {

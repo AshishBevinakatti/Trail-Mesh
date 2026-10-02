@@ -34,6 +34,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +66,11 @@ fun SosScreen(
     var showConfirmDialog by remember { mutableStateOf(false) }
     var showDetailsSheet by remember { mutableStateOf(false) }
     var selectedPreset by remember { mutableStateOf("Medical Injury: Need Assistance") }
+
+    // Opening this screen means the user saw the alert: silence the alarm.
+    LaunchedEffect(Unit) {
+        viewModel.stopSosAlarm()
+    }
 
     val presets = listOf(
         "Medical Injury: Need Assistance",
@@ -353,6 +359,35 @@ fun SosScreen(
                                     fontSize = 13.sp,
                                     color = TrailMeshColors.TextPrimary
                                 )
+                                // Incoming SOS: answer it or silence the alarm right here.
+                                if (!sosMsg.isOutgoing) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                viewModel.sendTextMessage(
+                                                    sosMsg.senderId,
+                                                    "I'm coming to help — stay where you are!"
+                                                )
+                                                viewModel.stopSosAlarm()
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = TrailMeshColors.NatureGreenPrimary
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("I'm coming", fontSize = 13.sp)
+                                        }
+                                        TextButton(
+                                            onClick = { viewModel.stopSosAlarm() }
+                                        ) {
+                                            Text("Mute", color = TrailMeshColors.TextSecondary)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

@@ -46,6 +46,31 @@ Send SOS → hourglass/local card on sender → pulse reaches every seen peer
 Notifications) + loud notification + SOS vibration + alarm tone → repeats
 every 20s until cancelled → cancel broadcasts `[RESOLVED]`.
 
+## Follow-up: Stoppable Alarm + Reply + No-Restart Tap
+
+Symptom: endless ringtone with no stop/reply option; tapping the
+notification restarted the app instead of resuming it.
+
+Causes: ringtone played on a throwaway variable (no `stop()` anywhere);
+notification had no actions and the SOS screen no reply button;
+`MainActivity` was standard `launchMode` with flag-less tap intents, so
+every tap created a fresh Activity + ViewModel (BLE re-init).
+
+Fix:
+
+- `ui/MainViewModel.kt` — ringtone held in `activeSosRingtone` with
+  `stopSosAlarm()` (stops tone + 90s auto-stop timer + tracked
+  notifications); notification carries `I'm coming` (sends TEXT reply to
+  the SOS sender and opens that chat), `Mute alarm`, and View actions via
+  `PendingIntent`s with routing extras; `handleSosNotificationAction()`
+  serves taps for cold start and `onNewIntent`; second SOS restarts rather
+  than stacks the tone; alarm stopped in `onCleared()`.
+- `MainActivity.kt` — `singleTop` (manifest) + `onNewIntent`/`onCreate`
+  routing through `handleSosIntent()`; `MainAppScreen` collects `sosNavEvent`
+  to jump to SOS screen or the reply chat without losing state.
+- `ui/screens/sos/SosScreen.kt` — stops the alarm on open; incoming SOS
+  cards get `I'm coming` (replies + mutes) and `Mute` buttons.
+
 ## Verification
 
 - `./gradlew testDebugUnitTest` — all 64 tests pass, 0 failures
