@@ -13,8 +13,9 @@ Reference: `TrailMesh_UI_Individual_References` board + per-screen photos in
   (full-bleed crop + top/bottom readability scrims).
 - Splash: real trekker photograph (`bg_splash.jpg`, 1440px, quality 95)
   replaces the vector `SplashMountainBackdrop` and the earlier AI backdrop.
-- Home: forest photo behind greeting (white text), white status/expedition/
-  mesh cards; hero + action grid were already light.
+- Home: real lone-peak photograph (`bg_home.jpg`, 1440px, quality 95)
+  behind greeting (white text), white status/expedition/mesh cards; hero +
+  action grid were already light.
 - Chat: cream canvas, white header card, light-green outgoing / white
   incoming bubbles, white input bar.
 - SOS: red sunset photo, floating back arrow, white headline, dark-glass
