@@ -28,7 +28,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.mini_project.ui.components.SplashMountainBackdrop
+import com.example.mini_project.R
+import com.example.mini_project.ui.components.PhotoBackground
 import com.example.mini_project.ui.components.TrailMeshLogoEmblem
 import com.example.mini_project.ui.theme.TrailMeshColors
 import com.example.mini_project.ui.theme.TrailMeshShapes
@@ -37,10 +38,11 @@ import com.example.mini_project.ui.theme.TrailMeshShapes
 fun SplashScreen(
     onGetStarted: () -> Unit
 ) {
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Mountain sunrise and trekkers silhouette backdrop
-        SplashMountainBackdrop()
-
+    PhotoBackground(
+        imageRes = R.drawable.bg_splash,
+        topScrim = Color.Black.copy(alpha = 0.15f),
+        bottomScrim = Color.Black.copy(alpha = 0.45f)
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()

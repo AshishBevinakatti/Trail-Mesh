@@ -146,14 +146,14 @@ fun ChatScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(TrailMeshColors.BackgroundPrimary)
+            .background(TrailMeshColors.CreamPrimary)
     ) {
         // Chat Header (Screen 8 design)
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
-            colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceDark),
-            border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
         ) {
             Row(
                 modifier = Modifier
@@ -165,7 +165,7 @@ fun ChatScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
-                        tint = TrailMeshColors.TextPrimary
+                        tint = TrailMeshColors.TextDark
                     )
                 }
 
@@ -173,15 +173,15 @@ fun ChatScreen(
                 Box(
                     modifier = Modifier
                         .size(42.dp)
-                        .background(TrailMeshColors.SurfaceCard, CircleShape)
-                        .border(1.5.dp, TrailMeshColors.MintSoft, CircleShape),
+                        .background(TrailMeshColors.MintSoft, CircleShape)
+                        .border(1.5.dp, TrailMeshColors.NatureGreenPrimary, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = peerName.take(1).uppercase(),
                         fontWeight = FontWeight.Bold,
                         fontSize = 17.sp,
-                        color = TrailMeshColors.MintSoft
+                        color = TrailMeshColors.NatureGreenPrimary
                     )
                 }
 
@@ -192,12 +192,12 @@ fun ChatScreen(
                         text = peerName,
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp,
-                        color = TrailMeshColors.TextPrimary
+                        color = TrailMeshColors.TextDark
                     )
                     Text(
                         text = if (targetPeer?.isDirectlyConnected == true) "Online • 1 hop" else "Online • Multi-hop",
                         fontSize = 12.sp,
-                        color = TrailMeshColors.NatureGreenLight,
+                        color = TrailMeshColors.NatureGreenPrimary,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -205,8 +205,8 @@ fun ChatScreen(
                 FilledTonalIconButton(
                     onClick = onViewRoute,
                     colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = TrailMeshColors.SurfaceCard,
-                        contentColor = TrailMeshColors.MintLight
+                        containerColor = TrailMeshColors.MintSoft,
+                        contentColor = TrailMeshColors.NatureGreenPrimary
                     )
                 ) {
                     Icon(
@@ -240,13 +240,13 @@ fun ChatScreen(
                                 text = "Offline Trail Conversation",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 16.sp,
-                                color = TrailMeshColors.TextPrimary
+                                color = TrailMeshColors.TextDark
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = "Messages relay peer-to-peer over Bluetooth mesh without cellular service.",
                                 fontSize = 12.sp,
-                                color = TrailMeshColors.TextSecondary,
+                                color = Color(0xFF5A7578),
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 modifier = Modifier.padding(horizontal = 24.dp)
                             )
@@ -271,7 +271,7 @@ fun ChatScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(TrailMeshColors.SurfaceDark)
+                .background(Color.White)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -279,15 +279,15 @@ fun ChatScreen(
             OutlinedTextField(
                 value = textInput,
                 onValueChange = { textInput = it },
-                placeholder = { Text("Type a message...", color = TrailMeshColors.TextMuted, fontSize = 14.sp) },
+                placeholder = { Text("Type a message...", color = Color(0xFF8A9A9B), fontSize = 14.sp) },
                 shape = RoundedCornerShape(24.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = TrailMeshColors.BorderSubtle,
-                    unfocusedBorderColor = TrailMeshColors.BorderSubtle,
-                    focusedTextColor = TrailMeshColors.TextPrimary,
-                    unfocusedTextColor = TrailMeshColors.TextPrimary,
-                    focusedContainerColor = TrailMeshColors.BackgroundDark,
-                    unfocusedContainerColor = TrailMeshColors.BackgroundDark
+                    focusedBorderColor = TrailMeshColors.NatureGreenPrimary,
+                    unfocusedBorderColor = Color(0xFFE2E8F0),
+                    focusedTextColor = TrailMeshColors.TextDark,
+                    unfocusedTextColor = TrailMeshColors.TextDark,
+                    focusedContainerColor = TrailMeshColors.CreamPrimary,
+                    unfocusedContainerColor = TrailMeshColors.CreamPrimary
                 ),
                 modifier = Modifier.weight(1f),
                 singleLine = false,
@@ -339,8 +339,8 @@ private fun ShowcaseMessageBubble(message: Message, onResend: (() -> Unit)? = nu
     val isOutgoing = message.isOutgoing
     val alignment = if (isOutgoing) Alignment.End else Alignment.Start
 
-    // Outgoing = Soft Mint (#C9F3C7), Incoming = Soft Cream (#F5F1E7) matching Screen 8
-    val bubbleBg = if (isOutgoing) TrailMeshColors.MintSoft else TrailMeshColors.CreamPrimary
+    // Outgoing = light green, Incoming = white card on the cream canvas
+    val bubbleBg = if (isOutgoing) TrailMeshColors.MintSoft else Color.White
     val textColor = if (isOutgoing) TrailMeshColors.MintDarkText else TrailMeshColors.TextDark
     val metaColor = if (isOutgoing) TrailMeshColors.MintDarkText.copy(alpha = 0.7f) else Color(0xFF5A7578)
     val timeFormat = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
@@ -359,6 +359,17 @@ private fun ShowcaseMessageBubble(message: Message, onResend: (() -> Unit)? = nu
                         bottomStart = if (isOutgoing) 18.dp else 4.dp,
                         bottomEnd = if (isOutgoing) 4.dp else 18.dp
                     )
+                )
+                .then(
+                    if (!isOutgoing) Modifier.border(
+                        1.dp, Color(0xFFE2E8F0).copy(alpha = 0.8f),
+                        shape = RoundedCornerShape(
+                            topStart = 18.dp,
+                            topEnd = 18.dp,
+                            bottomStart = 4.dp,
+                            bottomEnd = 18.dp
+                        )
+                    ) else Modifier
                 )
                 .then(if (onResend != null) Modifier.clickable { onResend() } else Modifier)
                 .padding(horizontal = 14.dp, vertical = 10.dp)

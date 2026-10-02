@@ -50,11 +50,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.mini_project.R
 import com.example.mini_project.domain.model.Message
 import com.example.mini_project.ui.MainViewModel
-import com.example.mini_project.ui.components.TrailMeshTopBar
+import com.example.mini_project.ui.components.PhotoBackground
 import com.example.mini_project.ui.theme.TrailMeshColors
 import com.example.mini_project.ui.theme.TrailMeshShapes
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.IconButton
 
 @Composable
 fun SosScreen(
@@ -116,16 +119,30 @@ fun SosScreen(
         )
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(TrailMeshColors.BackgroundPrimary)
+    PhotoBackground(
+        imageRes = R.drawable.bg_sos,
+        topScrim = Color.Black.copy(alpha = 0.25f),
+        bottomScrim = Color.Black.copy(alpha = 0.55f)
     ) {
-        // Top App Bar
-        TrailMeshTopBar(
-            title = "Emergency SOS",
-            onBackClick = onBackClick
-        )
+        Column(
+            modifier = Modifier.fillMaxSize()
+        ) {
+        // Transparent overlay header (back arrow only, over the photo)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBackClick) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
 
         Column(
             modifier = Modifier
@@ -192,14 +209,14 @@ fun SosScreen(
                 text = "Emergency SOS",
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
-                color = TrailMeshColors.TextPrimary
+                color = Color.White
             )
 
             Text(
                 text = "Send a high-priority distress\nflare to all trek members.",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
-                color = TrailMeshColors.TextSecondary,
+                color = Color.White.copy(alpha = 0.85f),
                 textAlign = TextAlign.Center,
                 lineHeight = 20.sp
             )
@@ -239,7 +256,7 @@ fun SosScreen(
                     else "Last SOS pulse reached nobody — no hikers in range.",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
-                    color = if (lastReach > 0) TrailMeshColors.NatureGreenLight else TrailMeshColors.EmergencyRedBright,
+                    color = if (lastReach > 0) Color.White.copy(alpha = 0.9f) else TrailMeshColors.EmergencyRedBright,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -249,8 +266,8 @@ fun SosScreen(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = TrailMeshShapes.CardLarge,
-                colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceCard),
-                border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+                colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.45f)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))
             ) {
                 Row(
                     modifier = Modifier
@@ -279,12 +296,12 @@ fun SosScreen(
                             text = "Your Location (Approx.)",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = TrailMeshColors.TextPrimary
+                            color = Color.White
                         )
                         Text(
                             text = "Sharing with group members",
                             fontSize = 11.sp,
-                            color = TrailMeshColors.TextSecondary
+                            color = Color.White.copy(alpha = 0.7f)
                         )
                         Text(
                             text = "13.5321° N, 75.1023° E",
@@ -302,8 +319,8 @@ fun SosScreen(
                     .fillMaxWidth()
                     .clickable { showDetailsSheet = !showDetailsSheet },
                 shape = TrailMeshShapes.CardLarge,
-                colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceDark),
-                border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+                colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.45f)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Row(
@@ -313,7 +330,7 @@ fun SosScreen(
                         Icon(
                             imageVector = Icons.Default.Edit,
                             contentDescription = null,
-                            tint = TrailMeshColors.TextSecondary,
+                            tint = Color.White.copy(alpha = 0.8f),
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
@@ -321,7 +338,7 @@ fun SosScreen(
                             text = "Add Details (Optional)",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = TrailMeshColors.TextPrimary
+                            color = Color.White
                         )
                     }
 
@@ -407,6 +424,7 @@ fun SosScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

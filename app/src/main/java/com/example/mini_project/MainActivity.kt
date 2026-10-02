@@ -32,7 +32,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            TrailMeshTheme(darkTheme = true) {
+            TrailMeshTheme(darkTheme = false) {
                 MainAppScreen(viewModel = viewModel)
             }
         }

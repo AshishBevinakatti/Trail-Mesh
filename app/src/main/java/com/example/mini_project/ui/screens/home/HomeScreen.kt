@@ -55,9 +55,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.mini_project.R
 import com.example.mini_project.domain.model.Message
 import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.components.MainTrekHeroCard
+import com.example.mini_project.ui.components.PhotoBackground
 import com.example.mini_project.ui.components.QuickActionGridCard
 import com.example.mini_project.ui.components.StatusMetricPill
 import com.example.mini_project.ui.theme.TrailMeshColors
@@ -96,13 +98,17 @@ fun HomeScreen(
     val trekMembers = if (isGroupActive) peers.filter { it.trekId == activeTrekId && !viewModel.peerManager.isSelfNode(it.peerId) } else emptyList()
     val memberCount = if (isGroupActive) trekMembers.size + 1 else 1
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(TrailMeshColors.BackgroundPrimary)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+    PhotoBackground(
+        imageRes = R.drawable.bg_home,
+        topScrim = Color.Black.copy(alpha = 0.30f),
+        bottomScrim = Color.Black.copy(alpha = 0.10f)
     ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
         // 1. Top Greeting Header Bar (Good Morning, Ash! + Settings gear)
         item {
             Row(
@@ -120,7 +126,7 @@ fun HomeScreen(
                     Box(
                         modifier = Modifier
                             .size(46.dp)
-                            .background(TrailMeshColors.SurfaceCard, CircleShape)
+                            .background(Color.White.copy(alpha = 0.92f), CircleShape)
                             .border(1.5.dp, TrailMeshColors.MintSoft, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
@@ -128,7 +134,7 @@ fun HomeScreen(
                             text = localDisplayName.take(1).uppercase(),
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
-                            color = TrailMeshColors.MintSoft
+                            color = TrailMeshColors.NatureGreenPrimary
                         )
                     }
 
@@ -138,13 +144,13 @@ fun HomeScreen(
                         Text(
                             text = "Good Morning,",
                             fontSize = 13.sp,
-                            color = TrailMeshColors.TextSecondary
+                            color = Color.White.copy(alpha = 0.85f)
                         )
                         Text(
                             text = "$localDisplayName!",
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
-                            color = TrailMeshColors.TextPrimary
+                            color = Color.White
                         )
                     }
                 }
@@ -153,12 +159,12 @@ fun HomeScreen(
                     onClick = onOpenSettings,
                     modifier = Modifier
                         .size(42.dp)
-                        .background(TrailMeshColors.SurfaceDark, CircleShape)
+                        .background(Color.White.copy(alpha = 0.92f), CircleShape)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Settings,
                         contentDescription = "Settings",
-                        tint = TrailMeshColors.TextPrimary,
+                        tint = TrailMeshColors.TextDark,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -282,15 +288,15 @@ fun HomeScreen(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = TrailMeshShapes.CardMedium,
-                colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceCard),
-                border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
                         text = "EXPEDITION MANAGEMENT",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = TrailMeshColors.MintSoft,
+                        color = TrailMeshColors.NatureGreenPrimary,
                         letterSpacing = 1.sp
                     )
 
@@ -313,14 +319,14 @@ fun HomeScreen(
 
                         Button(
                             onClick = onJoinTrek,
-                            colors = ButtonDefaults.buttonColors(containerColor = TrailMeshColors.SurfaceDark),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White),
                             shape = TrailMeshShapes.ButtonPrimary,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.NatureGreenPrimary),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Default.GroupAdd, contentDescription = null, tint = TrailMeshColors.MintLight, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.GroupAdd, contentDescription = null, tint = TrailMeshColors.NatureGreenPrimary, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Join Trek", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TrailMeshColors.MintLight)
+                            Text("Join Trek", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TrailMeshColors.NatureGreenPrimary)
                         }
                     }
                 }
@@ -332,8 +338,8 @@ fun HomeScreen(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = TrailMeshShapes.CardMedium,
-                colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceDark),
-                border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
             ) {
                 Row(
                     modifier = Modifier
@@ -346,14 +352,14 @@ fun HomeScreen(
                         Icon(
                             imageVector = Icons.Default.BatteryChargingFull,
                             contentDescription = null,
-                            tint = TrailMeshColors.NatureGreenLight,
+                            tint = TrailMeshColors.NatureGreenPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Duty Cycle: Optimized",
                             fontSize = 12.sp,
-                            color = TrailMeshColors.TextSecondary
+                            color = Color(0xFF5A7578)
                         )
                     }
 
@@ -361,7 +367,7 @@ fun HomeScreen(
                         Icon(
                             imageVector = Icons.Default.Lock,
                             contentDescription = null,
-                            tint = TrailMeshColors.MintSoft,
+                            tint = TrailMeshColors.NatureGreenPrimary,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
@@ -369,7 +375,7 @@ fun HomeScreen(
                             text = "AES-128 GCM",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = TrailMeshColors.MintLight
+                            color = TrailMeshColors.TextDark
                         )
                     }
                 }
@@ -378,6 +384,7 @@ fun HomeScreen(
 
         item {
             Spacer(modifier = Modifier.height(20.dp))
+        }
         }
     }
 }

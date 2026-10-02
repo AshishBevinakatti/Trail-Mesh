@@ -125,8 +125,8 @@ fun StatusMetricPill(
         modifier = modifier
             .clickable { onClick() },
         shape = TrailMeshShapes.CardMedium,
-        colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceDark),
-        border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
     ) {
         Row(
             modifier = Modifier
@@ -154,14 +154,14 @@ fun StatusMetricPill(
                 Text(
                     text = label,
                     fontSize = 11.sp,
-                    color = TrailMeshColors.TextSecondary,
+                    color = Color(0xFF5A7578),
                     fontWeight = FontWeight.Normal
                 )
                 Text(
                     text = value,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = TrailMeshColors.TextPrimary
+                    color = TrailMeshColors.TextDark
                 )
             }
         }

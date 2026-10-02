@@ -56,7 +56,7 @@ fun TrailMeshBottomBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(TrailMeshColors.BackgroundDark)
+            .background(Color.White)
             .padding(horizontal = 8.dp, vertical = 6.dp)
     ) {
         Row(
