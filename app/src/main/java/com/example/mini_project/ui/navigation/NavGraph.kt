@@ -20,15 +20,27 @@ import com.example.mini_project.ui.screens.trek.CreateTrekScreen
 import com.example.mini_project.ui.screens.trek.JoinTrekScreen
 import com.example.mini_project.ui.screens.trek.TrekDashboardScreen
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+
 @Composable
 fun AppNavGraph(
     navController: NavHostController,
     viewModel: MainViewModel,
     modifier: Modifier = Modifier
 ) {
+    val permissionsGranted by viewModel.permissionsGranted.collectAsState()
+    val isBluetoothEnabled by viewModel.isBluetoothEnabled.collectAsState()
+
+    val startDestination = if (permissionsGranted && isBluetoothEnabled) {
+        Screen.Home.route
+    } else {
+        Screen.Permissions.route
+    }
+
     NavHost(
         navController = navController,
-        startDestination = Screen.Home.route,
+        startDestination = startDestination,
         modifier = modifier
     ) {
         composable(Screen.Home.route) {
@@ -128,7 +140,15 @@ fun AppNavGraph(
         composable(Screen.Permissions.route) {
             PermissionScreen(
                 viewModel = viewModel,
-                onAllGranted = { navController.popBackStack() }
+                onAllGranted = {
+                    if (navController.previousBackStackEntry != null) {
+                        navController.popBackStack()
+                    } else {
+                        navController.navigate(Screen.Home.route) {
+                            popUpTo(Screen.Permissions.route) { inclusive = true }
+                        }
+                    }
+                }
             )
         }
 

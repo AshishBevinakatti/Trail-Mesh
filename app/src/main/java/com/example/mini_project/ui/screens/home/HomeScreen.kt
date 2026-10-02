@@ -20,9 +20,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.GroupAdd
+import android.bluetooth.BluetoothAdapter
+import android.content.Intent
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.BluetoothDisabled
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -66,6 +74,14 @@ fun HomeScreen(
     val messages by viewModel.messages.collectAsState()
     val isAdvertising by viewModel.isAdvertising.collectAsState()
     val isScanning by viewModel.isScanning.collectAsState()
+    val isBluetoothEnabled by viewModel.isBluetoothEnabled.collectAsState()
+
+    val context = LocalContext.current
+    val enableBluetoothLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.refreshPermissions()
+    }
 
     var showEditNameDialog by remember { mutableStateOf(false) }
     var editedName by remember { mutableStateOf(displayName) }
@@ -107,6 +123,59 @@ fun HomeScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // Bluetooth Disabled Alert Banner (Prompts to turn on)
+        item {
+            if (!isBluetoothEnabled) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3E0)),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.BluetoothDisabled,
+                            contentDescription = "Bluetooth Disabled",
+                            tint = Color(0xFFE65100),
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Bluetooth is Turned OFF",
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFE65100),
+                                fontSize = 14.sp
+                            )
+                            Text(
+                                text = "Mesh discovery and routing are paused.",
+                                fontSize = 12.sp,
+                                color = Color(0xFFBF360C)
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                try {
+                                    val enableBtIntent = Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
+                                    enableBluetoothLauncher.launch(enableBtIntent)
+                                } catch (e: Exception) {
+                                    val settingsIntent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+                                    context.startActivity(settingsIntent)
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE65100))
+                        ) {
+                            Text("Turn ON", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
         // Local Node Identity Card
         item {
             Card(
@@ -161,6 +230,32 @@ fun HomeScreen(
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
                         )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .background(
+                                    if (isBluetoothEnabled) Color(0xFFE8F5E9) else Color(0xFFFFEBEE),
+                                    shape = RoundedCornerShape(6.dp)
+                                )
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .background(
+                                        if (isBluetoothEnabled) Color(0xFF2E7D32) else Color(0xFFC62828),
+                                        shape = CircleShape
+                                    )
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isBluetoothEnabled) "Bluetooth is ON" else "Bluetooth is OFF",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isBluetoothEnabled) Color(0xFF2E7D32) else Color(0xFFC62828)
+                            )
+                        }
                     }
                 }
             }
@@ -258,8 +353,12 @@ fun HomeScreen(
                 )
                 MetricCard(
                     title = "Radio State",
-                    value = if (isAdvertising || isScanning) "ACTIVE" else "READY",
-                    subtitle = "Adv: ${if (isAdvertising) "ON" else "OFF"} • Scan: ${if (isScanning) "ON" else "OFF"}",
+                    value = if (isBluetoothEnabled) {
+                        if (isAdvertising || isScanning) "ACTIVE" else "BT: ON"
+                    } else "BT: OFF",
+                    subtitle = if (isBluetoothEnabled) {
+                        "Bluetooth is ON • Adv: ${if (isAdvertising) "ON" else "OFF"}"
+                    } else "Bluetooth is turned off",
                     modifier = Modifier.weight(1f),
                     onClick = onViewTopology
                 )

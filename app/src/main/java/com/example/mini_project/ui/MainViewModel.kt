@@ -96,6 +96,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Radio status wired directly to BLE subsystem
     lateinit var isAdvertising: StateFlow<Boolean>
     lateinit var isScanning: StateFlow<Boolean>
+    lateinit var isBluetoothEnabled: StateFlow<Boolean>
 
     // Emergency SOS active state
     val activeSosList: StateFlow<List<Message>> = _messages.combine(peers) { msgList, _ ->
@@ -125,6 +126,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         isAdvertising = bleManager.isAdvertising
         isScanning = bleManager.isScanning
+        isBluetoothEnabled = bleManager.isBluetoothEnabled
 
         messageForwarder = MessageForwarder(
             localNodeId = localNodeId,
@@ -219,7 +221,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshPermissions() {
         val granted = PermissionUtils.hasAllRequiredPermissions(getApplication())
         _permissionsGranted.value = granted
-        if (granted && bleManager.isBluetoothEnabled.value && !isAdvertising.value) {
+        val btEnabled = bleManager.refreshBluetoothState()
+        if (granted && btEnabled && !isAdvertising.value) {
             startMeshRadio()
         }
     }

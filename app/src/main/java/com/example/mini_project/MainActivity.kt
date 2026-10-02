@@ -5,12 +5,23 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.BluetoothDisabled
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.ui.Alignment
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,6 +79,7 @@ fun MainAppScreen(viewModel: MainViewModel) {
     val currentRoute = navBackStackEntry?.destination?.route
 
     val permissionsGranted by viewModel.permissionsGranted.collectAsState()
+    val isBluetoothEnabled by viewModel.isBluetoothEnabled.collectAsState()
     val activeTrekName by viewModel.userPreferences.activeTrekNameFlow.collectAsState()
     val activeSosList by viewModel.activeSosList.collectAsState()
 
@@ -83,13 +95,50 @@ fun MainAppScreen(viewModel: MainViewModel) {
                     )
                 },
                 actions = {
+                    // Live Bluetooth Hardware Status Pill
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clickable { navController.navigate(Screen.Permissions.route) }
+                            .background(
+                                color = if (isBluetoothEnabled) Color(0xFFE8F5E9) else Color(0xFFFFEBEE),
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(
+                                    color = if (isBluetoothEnabled) Color(0xFF2E7D32) else Color(0xFFC62828),
+                                    shape = CircleShape
+                                )
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = if (isBluetoothEnabled) Icons.Default.Bluetooth else Icons.Default.BluetoothDisabled,
+                            contentDescription = "Bluetooth Status",
+                            tint = if (isBluetoothEnabled) Color(0xFF2E7D32) else Color(0xFFC62828),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = if (isBluetoothEnabled) "BT ON" else "BT OFF",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isBluetoothEnabled) Color(0xFF2E7D32) else Color(0xFFC62828)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(6.dp))
+
                     if (activeTrekName != null) {
                         Text(
                             text = activeTrekName ?: "",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(end = 8.dp)
+                            modifier = Modifier.padding(end = 6.dp)
                         )
                     }
 

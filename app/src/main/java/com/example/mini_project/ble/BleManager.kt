@@ -86,6 +86,12 @@ class BleManager(
         }
     }
 
+    fun refreshBluetoothState(): Boolean {
+        val enabled = bluetoothAdapter?.isEnabled == true
+        _isBluetoothEnabled.value = enabled
+        return enabled
+    }
+
     fun isBleSupported(): Boolean {
         return bluetoothAdapter != null && context.packageManager.hasSystemFeature(
             android.content.pm.PackageManager.FEATURE_BLUETOOTH_LE
