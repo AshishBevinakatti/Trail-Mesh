@@ -1,6 +1,7 @@
 package com.example.mini_project.ui
 
 import android.app.Application
+import android.bluetooth.BluetoothAdapter
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.mini_project.ble.BleManager
@@ -136,6 +137,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             peerManager = peerManager,
             bleManager = bleManager
         )
+        messageForwarder.onMessageDeliveredLocally = { _ ->
+            _messages.value = messageRepository.getAllMessages()
+        }
+        messageForwarder.onMessageStatusUpdated = { _, _ ->
+            _messages.value = messageRepository.getAllMessages()
+        }
 
         routeRecoveryEngine = RouteRecoveryEngine(
             localNodeId = localNodeId,
@@ -347,11 +354,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sendTextMessage(destinationId: String, content: String) {
         if (content.isBlank()) return
-        val activeTrekId = userPreferences.getActiveTrekId() ?: return
+        val activeTrekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
         val displayName = userPreferences.getDisplayName()
-
-        // Authenticated AES-GCM encryption using trek passkey
-        val encryptedPayload = cryptoManager.encrypt(content.trim().toByteArray(Charsets.UTF_8))
 
         val msg = Message(
             messageId = UUID.randomUUID().toString(),
@@ -375,7 +379,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sendImageTransfer(destinationId: String, imageBytes: ByteArray) {
-        val activeTrekId = userPreferences.getActiveTrekId() ?: return
+        val activeTrekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
         if (!batteryOptimizer.isBulkTransferAllowed()) return
 
         val transferId = UUID.randomUUID()
@@ -392,6 +396,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         packets.forEach { packet ->
             packetScheduler.enqueue(packet, targetAddr)
+        }
+    }
+
+    fun connectToPeer(deviceAddressOrPeerId: String): Boolean {
+        val peer = peerManager.getPeer(deviceAddressOrPeerId)
+        val addr = peer?.bluetoothAddress ?: deviceAddressOrPeerId
+        return if (BluetoothAdapter.checkBluetoothAddress(addr)) {
+            bleManager.connectToPeer(addr)
+        } else {
+            false
         }
     }
 

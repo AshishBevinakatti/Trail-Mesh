@@ -135,11 +135,30 @@ class BleManager(
     }
 
     fun sendPacket(targetAddress: String, packet: MeshPacket, onComplete: (Boolean) -> Unit) {
+        // If the peer is connected to our local GATT server, notify them via TX characteristic
+        if (gattServer.isClientConnected(targetAddress)) {
+            val sent = gattServer.sendPacket(targetAddress, packet)
+            if (sent) {
+                Log.d(TAG, "[BLE_MGR] Packet delivered via GATT server notification to $targetAddress")
+                onComplete(true)
+                return
+            }
+        }
+        // Otherwise send via GATT client write (with automatic on-demand connection & queueing)
         gattClient.sendPacket(targetAddress, packet, onComplete)
     }
 
+    fun broadcastPacket(packet: MeshPacket) {
+        val targets = (gattServer.getConnectedClients() + gattClient.getConnectedAddresses()).toSet()
+        targets.forEach { address ->
+            sendPacket(address, packet) { success ->
+                Log.d(TAG, "[BLE_MGR] Broadcast to $address: success=$success")
+            }
+        }
+    }
+
     fun isPeerConnected(deviceAddress: String): Boolean {
-        return gattClient.isConnected(deviceAddress)
+        return gattClient.isConnected(deviceAddress) || gattServer.isClientConnected(deviceAddress)
     }
 
     fun stopMeshServices() {

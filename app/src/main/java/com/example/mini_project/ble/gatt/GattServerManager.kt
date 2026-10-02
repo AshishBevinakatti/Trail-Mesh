@@ -10,7 +10,9 @@ import android.bluetooth.BluetoothGattServerCallback
 import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import com.example.mini_project.ble.BleConstants
 import com.example.mini_project.ble.protocol.MeshPacket
@@ -155,6 +157,43 @@ class GattServerManager(
             Log.e(TAG, "[GATT_SRV] Exception while opening GATT server: ${e.message}", e)
             return false
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun sendPacket(clientAddress: String, packet: MeshPacket): Boolean {
+        if (!PermissionUtils.hasAllRequiredPermissions(context)) {
+            Log.w(TAG, "[GATT_SRV] Missing permissions to notify client")
+            return false
+        }
+
+        val device = connectedClients[clientAddress] ?: return false
+        val server = gattServer ?: return false
+        val service = server.getService(BleConstants.TRAILMESH_SERVICE_UUID) ?: return false
+        val txChar = service.getCharacteristic(BleConstants.CHAR_TX_UUID) ?: return false
+
+        val rawBytes = PacketSerializer.serialize(packet)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val status = server.notifyCharacteristicChanged(device, txChar, false, rawBytes)
+                status == BluetoothStatusCodes.SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                txChar.value = rawBytes
+                @Suppress("DEPRECATION")
+                server.notifyCharacteristicChanged(device, txChar, false)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "[GATT_SRV] Error sending packet notification to $clientAddress: ${e.message}")
+            false
+        }
+    }
+
+    fun isClientConnected(clientAddress: String): Boolean {
+        return connectedClients.containsKey(clientAddress)
+    }
+
+    fun getConnectedClients(): Set<String> {
+        return connectedClients.keys.toSet()
     }
 
     @SuppressLint("MissingPermission")

@@ -146,7 +146,8 @@ class PeerManager(
             ?: peerMap.values.find {
                 it.peerId.equals(trimmed, ignoreCase = true) ||
                 it.peerId.startsWith(trimmed, ignoreCase = true) ||
-                trimmed.startsWith(it.peerId, ignoreCase = true)
+                trimmed.startsWith(it.peerId, ignoreCase = true) ||
+                it.bluetoothAddress?.equals(trimmed, ignoreCase = true) == true
             }
     }
 

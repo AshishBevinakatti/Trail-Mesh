@@ -16,6 +16,7 @@ import com.example.mini_project.ble.BleConstants
 import com.example.mini_project.ble.protocol.MeshPacket
 import com.example.mini_project.ble.protocol.PacketSerializer
 import com.example.mini_project.ui.screens.permissions.PermissionUtils
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 class GattClientManager(
@@ -30,6 +31,7 @@ class GattClientManager(
 
     private val activeConnections = ConcurrentHashMap<String, BluetoothGatt>()
     private val pendingWrites = ConcurrentHashMap<String, (Boolean) -> Unit>()
+    private val queuedPackets = ConcurrentHashMap<String, MutableList<Pair<MeshPacket, (Boolean) -> Unit>>>()
 
     private val gattCallback = object : BluetoothGattCallback() {
 
@@ -51,6 +53,7 @@ class GattClientManager(
                 Log.d(TAG, "[GATT_CLI] Disconnected from peripheral $address (status=$status)")
                 activeConnections.remove(address)?.close()
                 pendingWrites.remove(address)?.invoke(false)
+                queuedPackets.remove(address)?.forEach { it.second(false) }
                 onConnectionStateChanged(address, false)
             }
         }
@@ -86,6 +89,7 @@ class GattClientManager(
                             }
                         }
                     }
+                    flushQueuedPackets(address)
                 } else {
                     Log.w(TAG, "[GATT_CLI] TrailMesh service not found on $address")
                 }
@@ -124,6 +128,7 @@ class GattClientManager(
             val success = (status == BluetoothGatt.GATT_SUCCESS)
             Log.d(TAG, "[GATT_CLI] Characteristic write completed on $address: success=$success")
             pendingWrites.remove(address)?.invoke(success)
+            flushQueuedPackets(address)
         }
     }
 
@@ -163,52 +168,99 @@ class GattClientManager(
             return
         }
 
-        val gatt = activeConnections[targetAddress]
-        if (gatt == null) {
-            Log.w(TAG, "[GATT_CLI] Cannot send packet: not connected to $targetAddress")
-            onComplete(false)
-            return
-        }
+        synchronized(queuedPackets) {
+            val gatt = activeConnections[targetAddress]
+            val service = gatt?.getService(BleConstants.TRAILMESH_SERVICE_UUID)
+            val rxChar = service?.getCharacteristic(BleConstants.CHAR_RX_UUID)
 
-        val service = gatt.getService(BleConstants.TRAILMESH_SERVICE_UUID)
-        val rxChar = service?.getCharacteristic(BleConstants.CHAR_RX_UUID)
-        if (rxChar == null) {
-            Log.e(TAG, "[GATT_CLI] Remote RX characteristic not ready on $targetAddress")
-            onComplete(false)
-            return
-        }
+            // If not connected, or services not ready, or a write is currently in-flight
+            if (gatt == null || rxChar == null || pendingWrites.containsKey(targetAddress)) {
+                Log.d(TAG, "[GATT_CLI] Queuing packet for $targetAddress (connected=${gatt != null}, rxReady=${rxChar != null}, writePending=${pendingWrites.containsKey(targetAddress)})")
+                val queue = queuedPackets.getOrPut(targetAddress) { mutableListOf() }
+                queue.add(Pair(packet, onComplete))
 
+                if (gatt == null) {
+                    val connecting = connectToPeer(targetAddress)
+                    if (!connecting) {
+                        Log.e(TAG, "[GATT_CLI] Failed to initiate connection to $targetAddress")
+                        queue.remove(Pair(packet, onComplete))
+                        onComplete(false)
+                    }
+                }
+                return
+            }
+
+            sendPacketInternal(targetAddress, gatt, rxChar, packet, onComplete)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun sendPacketInternal(
+        targetAddress: String,
+        gatt: BluetoothGatt,
+        rxChar: BluetoothGattCharacteristic,
+        packet: MeshPacket,
+        onComplete: (Boolean) -> Unit
+    ) {
         val rawBytes = PacketSerializer.serialize(packet)
         pendingWrites[targetAddress] = onComplete
 
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val initiated = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val result = gatt.writeCharacteristic(rxChar, rawBytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
-                if (result != BluetoothStatusCodes.SUCCESS) {
-                    pendingWrites.remove(targetAddress)
-                    onComplete(false)
-                }
+                result == BluetoothStatusCodes.SUCCESS
             } else {
                 @Suppress("DEPRECATION")
                 rxChar.value = rawBytes
                 @Suppress("DEPRECATION")
                 rxChar.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
                 @Suppress("DEPRECATION")
-                val initiated = gatt.writeCharacteristic(rxChar)
-                if (!initiated) {
-                    pendingWrites.remove(targetAddress)
-                    onComplete(false)
-                }
+                gatt.writeCharacteristic(rxChar)
+            }
+
+            if (!initiated) {
+                Log.e(TAG, "[GATT_CLI] Failed to initiate writeCharacteristic to $targetAddress")
+                pendingWrites.remove(targetAddress)
+                onComplete(false)
+                flushQueuedPackets(targetAddress)
             }
         } catch (e: Exception) {
             Log.e(TAG, "[GATT_CLI] Exception writing packet to $targetAddress: ${e.message}")
             pendingWrites.remove(targetAddress)
             onComplete(false)
+            flushQueuedPackets(targetAddress)
+        }
+    }
+
+    private fun flushQueuedPackets(targetAddress: String) {
+        synchronized(queuedPackets) {
+            if (pendingWrites.containsKey(targetAddress)) {
+                return
+            }
+            val list = queuedPackets[targetAddress] ?: return
+            if (list.isEmpty()) {
+                queuedPackets.remove(targetAddress)
+                return
+            }
+            val gatt = activeConnections[targetAddress]
+            if (gatt == null) return
+            val service = gatt.getService(BleConstants.TRAILMESH_SERVICE_UUID) ?: return
+            val rxChar = service.getCharacteristic(BleConstants.CHAR_RX_UUID) ?: return
+
+            val next = list.removeAt(0)
+            if (list.isEmpty()) {
+                queuedPackets.remove(targetAddress)
+            }
+            sendPacketInternal(targetAddress, gatt, rxChar, next.first, next.second)
         }
     }
 
     @SuppressLint("MissingPermission")
     fun disconnectPeer(deviceAddress: String) {
+        pendingWrites.remove(deviceAddress)?.invoke(false)
+        synchronized(queuedPackets) {
+            queuedPackets.remove(deviceAddress)?.forEach { it.second(false) }
+        }
         val gatt = activeConnections.remove(deviceAddress)
         if (gatt != null) {
             try {
@@ -226,9 +278,19 @@ class GattClientManager(
         return activeConnections.containsKey(deviceAddress)
     }
 
+    fun getConnectedAddresses(): Set<String> {
+        return activeConnections.keys.toSet()
+    }
+
     @SuppressLint("MissingPermission")
     fun disconnectAll() {
-        activeConnections.forEach { (address, gatt) ->
+        pendingWrites.values.forEach { it(false) }
+        pendingWrites.clear()
+        synchronized(queuedPackets) {
+            queuedPackets.values.forEach { list -> list.forEach { it.second(false) } }
+            queuedPackets.clear()
+        }
+        activeConnections.forEach { (_, gatt) ->
             try {
                 if (PermissionUtils.hasAllRequiredPermissions(context)) {
                     gatt.disconnect()
@@ -239,6 +301,5 @@ class GattClientManager(
             }
         }
         activeConnections.clear()
-        pendingWrites.clear()
     }
 }

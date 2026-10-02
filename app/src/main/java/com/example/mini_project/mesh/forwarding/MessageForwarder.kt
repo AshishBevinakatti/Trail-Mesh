@@ -1,5 +1,6 @@
 package com.example.mini_project.mesh.forwarding
 
+import android.bluetooth.BluetoothAdapter
 import android.util.Log
 import com.example.mini_project.ble.BleManager
 import com.example.mini_project.ble.protocol.MeshPacket
@@ -49,7 +50,7 @@ class MessageForwarder(
         duplicateFilter.markSeen(messageIdUuid)
 
         if (message.isBroadcast) {
-            // Flood to all directly connected neighbors
+            // Flood to all directly connected neighbors and discovered peers
             val packet = MeshPacket.create(
                 type = message.type,
                 messageId = messageIdUuid,
@@ -61,13 +62,14 @@ class MessageForwarder(
                 payload = message.payload.toByteArray(StandardCharsets.UTF_8)
             )
 
-            val connectedPeers = peerManager.getConnectedPeers()
-            if (connectedPeers.isNotEmpty()) {
-                connectedPeers.forEach { peer ->
-                    peer.bluetoothAddress?.let { address ->
-                        bleManager?.sendPacket(address, packet) { success ->
-                            Log.d(TAG, "[FWD] Broadcast sent to ${peer.peerId}: $success")
-                        }
+            val targets = (peerManager.getConnectedPeers() + peerManager.getAllPeers())
+                .mapNotNull { it.bluetoothAddress }
+                .distinct()
+
+            if (targets.isNotEmpty()) {
+                targets.forEach { address ->
+                    bleManager?.sendPacket(address, packet) { success ->
+                        Log.d(TAG, "[FWD] Broadcast sent to $address: $success")
                     }
                 }
                 updateStatus(message.messageId, MessageStatus.DELIVERED)
@@ -82,14 +84,16 @@ class MessageForwarder(
         // Unicast Destination
         val destinationId = message.destinationId
         val directPeer = peerManager.getPeer(destinationId)
+        val directAddress = directPeer?.bluetoothAddress
+            ?: if (BluetoothAdapter.checkBluetoothAddress(destinationId)) destinationId else null
 
-        if (directPeer != null && directPeer.isDirectlyConnected && directPeer.bluetoothAddress != null) {
-            // Direct Link Available
+        if (directAddress != null) {
+            // Direct Link Available (or can connect on-demand via GATT)
             val packet = MeshPacket.create(
                 type = message.type,
                 messageId = messageIdUuid,
                 sourceId = localNodeId,
-                destinationId = destinationId,
+                destinationId = directPeer?.peerId ?: destinationId,
                 trekId = message.trekId,
                 ttl = message.ttl,
                 priority = message.priority,
@@ -97,7 +101,7 @@ class MessageForwarder(
             )
 
             updateStatus(message.messageId, MessageStatus.SENDING)
-            bleManager?.sendPacket(directPeer.bluetoothAddress, packet) { success ->
+            bleManager?.sendPacket(directAddress, packet) { success ->
                 val finalStatus = if (success) MessageStatus.DELIVERED else MessageStatus.FAILED
                 updateStatus(message.messageId, finalStatus)
                 onComplete(finalStatus)
@@ -108,8 +112,9 @@ class MessageForwarder(
             if (route != null) {
                 val nextHopId = route.nextHopAfter(localNodeId)
                 val nextHopPeer = nextHopId?.let { peerManager.getPeer(it) }
+                val nextHopAddress = nextHopPeer?.bluetoothAddress
 
-                if (nextHopPeer != null && nextHopPeer.bluetoothAddress != null) {
+                if (nextHopAddress != null) {
                     val packet = MeshPacket.create(
                         type = message.type,
                         messageId = messageIdUuid,
@@ -122,7 +127,7 @@ class MessageForwarder(
                     )
 
                     updateStatus(message.messageId, MessageStatus.SENDING)
-                    bleManager?.sendPacket(nextHopPeer.bluetoothAddress, packet) { success ->
+                    bleManager?.sendPacket(nextHopAddress, packet) { success ->
                         val finalStatus = if (success) MessageStatus.FORWARDED else MessageStatus.RETRYING
                         updateStatus(message.messageId, finalStatus)
                         onComplete(finalStatus)
@@ -262,13 +267,17 @@ class MessageForwarder(
         )
 
         val directPeer = peerManager.getPeer(destinationId)
-        if (directPeer != null && directPeer.isDirectlyConnected && directPeer.bluetoothAddress != null) {
-            bleManager?.sendPacket(directPeer.bluetoothAddress, ackPacket) {}
+        val directAddress = directPeer?.bluetoothAddress
+            ?: if (BluetoothAdapter.checkBluetoothAddress(destinationId)) destinationId else null
+
+        if (directAddress != null) {
+            bleManager?.sendPacket(directAddress, ackPacket) {}
         } else {
             val route = BfsRouter.findShortestRoute(graph, localNodeId, destinationId)
             val nextHop = route?.nextHopAfter(localNodeId)?.let { peerManager.getPeer(it) }
-            if (nextHop?.bluetoothAddress != null) {
-                bleManager?.sendPacket(nextHop.bluetoothAddress, ackPacket) {}
+            val nextHopAddress = nextHop?.bluetoothAddress
+            if (nextHopAddress != null) {
+                bleManager?.sendPacket(nextHopAddress, ackPacket) {}
             }
         }
     }

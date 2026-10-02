@@ -74,23 +74,45 @@ fun ChatScreen(
     val context = LocalContext.current
     val peers by viewModel.peers.collectAsState()
     val allMessages by viewModel.messages.collectAsState()
-    val targetPeer = peers.find { it.peerId == peerId }
-    val peerName = targetPeer?.displayName ?: if (peerId == Message.BROADCAST_DESTINATION) "Trek Broadcast" else "Hiker $peerId"
-
     val trimmedTargetId = peerId.trim()
+    val targetPeer = peers.find {
+        it.peerId.equals(trimmedTargetId, ignoreCase = true) ||
+        it.bluetoothAddress?.equals(trimmedTargetId, ignoreCase = true) == true
+    }
+    val targetPeerId = targetPeer?.peerId ?: trimmedTargetId
+    val targetPeerAddr = targetPeer?.bluetoothAddress
+    val peerName = targetPeer?.displayName ?: if (trimmedTargetId == Message.BROADCAST_DESTINATION) "Trek Broadcast" else "Hiker $trimmedTargetId"
+
     val chatMessages = allMessages.filter { msg ->
         if (trimmedTargetId == Message.BROADCAST_DESTINATION) {
             msg.isBroadcast
         } else {
             val dest = msg.destinationId.trim()
             val sender = msg.senderId.trim()
-            (msg.isOutgoing && (dest.equals(trimmedTargetId, ignoreCase = true) || dest.startsWith(trimmedTargetId, ignoreCase = true) || trimmedTargetId.startsWith(dest, ignoreCase = true))) ||
-            (!msg.isOutgoing && (sender.equals(trimmedTargetId, ignoreCase = true) || sender.startsWith(trimmedTargetId, ignoreCase = true) || trimmedTargetId.startsWith(sender, ignoreCase = true)))
+            val matchesTarget = { id: String ->
+                id.equals(trimmedTargetId, ignoreCase = true) ||
+                id.startsWith(trimmedTargetId, ignoreCase = true) ||
+                trimmedTargetId.startsWith(id, ignoreCase = true) ||
+                id.equals(targetPeerId, ignoreCase = true) ||
+                id.startsWith(targetPeerId, ignoreCase = true) ||
+                targetPeerId.startsWith(id, ignoreCase = true) ||
+                (targetPeerAddr != null && id.equals(targetPeerAddr, ignoreCase = true))
+            }
+            (msg.isOutgoing && matchesTarget(dest)) || (!msg.isOutgoing && matchesTarget(sender))
         }
     }
 
     var textInput by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+
+    // Auto-connect to peer's Bluetooth GATT when entering chat
+    LaunchedEffect(peerId, targetPeerAddr) {
+        if (targetPeerAddr != null) {
+            viewModel.connectToPeer(targetPeerAddr)
+        } else if (trimmedTargetId != Message.BROADCAST_DESTINATION) {
+            viewModel.connectToPeer(trimmedTargetId)
+        }
+    }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -101,7 +123,7 @@ fun ChatScreen(
                     input.readBytes()
                 }
                 if (bytes != null && bytes.isNotEmpty()) {
-                    viewModel.sendImageTransfer(peerId, bytes)
+                    viewModel.sendImageTransfer(targetPeerId, bytes)
                     onOpenImageTransfer()
                 }
             } catch (e: Exception) {
@@ -281,7 +303,7 @@ fun ChatScreen(
             IconButton(
                 onClick = {
                     if (textInput.isNotBlank()) {
-                        viewModel.sendTextMessage(peerId, textInput)
+                        viewModel.sendTextMessage(targetPeerId, textInput)
                         textInput = ""
                     }
                 },
