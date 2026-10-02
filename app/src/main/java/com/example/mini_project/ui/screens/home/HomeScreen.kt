@@ -73,7 +73,8 @@ fun HomeScreen(
     onTriggerSos: () -> Unit,
     onOpenTrekDashboard: () -> Unit,
     onOpenChat: (String) -> Unit,
-    onOpenSettings: () -> Unit = {}
+    onOpenSettings: () -> Unit = {},
+    onOpenProfile: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val localDisplayName by viewModel.userPreferences.displayNameFlow.collectAsState()
@@ -111,7 +112,10 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable { onOpenProfile() }
+                ) {
                     // Profile Avatar Circle
                     Box(
                         modifier = Modifier

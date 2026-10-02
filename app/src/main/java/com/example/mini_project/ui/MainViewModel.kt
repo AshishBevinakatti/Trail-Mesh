@@ -233,7 +233,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             nodeId = localNodeId,
             trekIdHash = BeaconPayload.computeTrekHash(userPreferences.getActiveTrekId()),
             isSosActive = userPreferences.isSosActive(),
-            batteryLevel = batteryOptimizer.batteryLevel.value
+            batteryLevel = batteryOptimizer.batteryLevel.value,
+            displayName = userPreferences.getDisplayName()
         )
         bleManager.startMeshServices(payload)
     }
@@ -244,13 +245,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             nodeId = localNodeId,
             trekIdHash = BeaconPayload.computeTrekHash(userPreferences.getActiveTrekId()),
             isSosActive = userPreferences.isSosActive(),
-            batteryLevel = batteryOptimizer.batteryLevel.value
+            batteryLevel = batteryOptimizer.batteryLevel.value,
+            displayName = userPreferences.getDisplayName()
         )
         bleManager.updateBeaconPayload(payload)
     }
 
     fun setDisplayName(name: String) {
-        userPreferences.setDisplayName(name)
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        userPreferences.setDisplayName(trimmed)
+        updateMeshBeacon()
+        broadcastPeerInfo(trimmed)
+    }
+
+    private fun broadcastPeerInfo(displayName: String) {
+        val activeTrekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
+        val packet = MeshPacket.create(
+            type = MessageType.PEER_INFO,
+            messageId = UUID.randomUUID(),
+            sourceId = localNodeId,
+            destinationId = Message.BROADCAST_DESTINATION,
+            trekId = activeTrekId,
+            ttl = Message.DEFAULT_TTL,
+            priority = PacketPriority.MEDIUM,
+            payload = displayName.toByteArray(Charsets.UTF_8)
+        )
+        broadcastPacket(packet)
     }
 
     fun createTrek(name: String, passkey: String?) {
@@ -387,10 +408,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // 1. Verify CRC-32 checksum integrity
         if (!packet.isChecksumValid()) return
 
-        // 2. Loop prevention & duplicate filter
-        if (!duplicateFilter.markSeen(packet.header.messageId)) return
-
-        // 3. Process via message forwarder for multi-hop relay or local delivery
+        // 2. Process via message forwarder for loop prevention, multi-hop relay or local delivery
         val result = messageForwarder.processIncomingPacket(packet, senderAddress)
 
         if (result == ForwardingResult.DELIVERED_LOCALLY) {
@@ -446,6 +464,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val pair = imageReassembler.onChunkPacket(packet)
                     if (pair != null && pair.second) {
                         imageReassembler.assemble(packet.header.messageId.toString())
+                    }
+                }
+
+                MessageType.PEER_INFO -> {
+                    val newName = String(packet.payload, Charsets.UTF_8).trim()
+                    val senderId = packet.header.sourceId.trim()
+                    if (newName.isNotBlank() && senderId.isNotBlank()) {
+                        peerManager.updatePeerDisplayName(senderId, newName)
+                        val existingPeer = peerManager.getPeer(senderId)
+                        if (existingPeer != null) {
+                            peerRepository.savePeer(existingPeer)
+                        }
                     }
                 }
 

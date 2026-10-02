@@ -67,13 +67,15 @@ class BleScanner(
 
         val payload = BeaconPayload.fromByteArray(rawData)
         if (payload != null) {
+            val rawDeviceName = try { result.device.name } catch (e: Exception) { null } ?: scanRecord.deviceName
+            val resolvedName = payload.displayName.takeIf { it.isNotBlank() } ?: rawDeviceName
             val beacon = DiscoveredBeacon(
                 deviceAddress = result.device.address,
-                deviceName = try { result.device.name } catch (e: Exception) { null },
+                deviceName = resolvedName,
                 rssi = result.rssi,
                 payload = payload
             )
-            Log.v(TAG, "[BLE_SCAN] Discovered node=${payload.nodeId}, rssi=${result.rssi} dBm, sos=${payload.isSosActive}")
+            Log.v(TAG, "[BLE_SCAN] Discovered node=${payload.nodeId}, name=${beacon.deviceName}, rssi=${result.rssi} dBm, sos=${payload.isSosActive}")
             onBeaconDiscovered(beacon)
         }
     }

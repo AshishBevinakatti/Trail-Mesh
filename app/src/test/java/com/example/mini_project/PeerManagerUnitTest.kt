@@ -99,4 +99,65 @@ class PeerManagerUnitTest {
 
         assertFalse(stalePeer!!.isAlive)
     }
+
+    @Test
+    fun testBeaconPayloadDisplayNameSerialization() {
+        val payload = BeaconPayload(
+            nodeId = "TM-001",
+            displayName = "Alice"
+        )
+        val bytes = payload.toByteArray()
+        val parsed = BeaconPayload.fromByteArray(bytes)
+        assertNotNull(parsed)
+        assertEquals("TM-001", parsed?.nodeId)
+        assertEquals("Alice", parsed?.displayName)
+    }
+
+    @Test
+    fun testPeerDisplayNameUpdatedFromBeacon() {
+        var notifiedPeer: com.example.mini_project.domain.model.Peer? = null
+        peerManager.onPeerDiscovered = { notifiedPeer = it }
+
+        // Initial beacon with default/first name
+        val beacon1 = DiscoveredBeacon(
+            deviceAddress = "AA:BB:CC:DD:EE:04",
+            deviceName = "OldName",
+            rssi = -60,
+            payload = BeaconPayload(nodeId = "TM-DAVE", displayName = "DaveOld")
+        )
+        peerManager.onBeaconReceived(beacon1, null)
+        assertEquals("DaveOld", peerManager.getPeer("TM-DAVE")?.displayName)
+        assertEquals("DaveOld", notifiedPeer?.displayName)
+
+        // Updated beacon with changed profile name
+        val beacon2 = DiscoveredBeacon(
+            deviceAddress = "AA:BB:CC:DD:EE:04",
+            deviceName = "OldName",
+            rssi = -55,
+            payload = BeaconPayload(nodeId = "TM-DAVE", displayName = "DaveNew")
+        )
+        peerManager.onBeaconReceived(beacon2, null)
+        assertEquals("DaveNew", peerManager.getPeer("TM-DAVE")?.displayName)
+        assertEquals("DaveNew", notifiedPeer?.displayName)
+    }
+
+    @Test
+    fun testPeerDisplayNameUpdatedDirectly() {
+        var notified = false
+        peerManager.onPeerDiscovered = { notified = true }
+
+        val beacon = DiscoveredBeacon(
+            deviceAddress = "AA:BB:CC:DD:EE:05",
+            deviceName = "Eve",
+            rssi = -50,
+            payload = BeaconPayload(nodeId = "TM-EVE", displayName = "Eve")
+        )
+        peerManager.onBeaconReceived(beacon, null)
+        assertEquals("Eve", peerManager.getPeer("TM-EVE")?.displayName)
+
+        notified = false
+        peerManager.updatePeerDisplayName("TM-EVE", "Eve Trailmaster")
+        assertEquals("Eve Trailmaster", peerManager.getPeer("TM-EVE")?.displayName)
+        assertTrue(notified)
+    }
 }

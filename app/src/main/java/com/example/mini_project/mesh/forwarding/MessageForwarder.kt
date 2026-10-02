@@ -192,12 +192,29 @@ class MessageForwarder(
                 isOutgoing = false
             )
 
-            messageRepository.saveMessage(incomingMessage)
+            // Only persist user messages (TEXT, SOS) to repository; skip control packets like PEER_INFO
+            if (packet.header.type == MessageType.TEXT || packet.header.type == MessageType.SOS) {
+                messageRepository.saveMessage(incomingMessage)
+            }
             onMessageDeliveredLocally?.invoke(incomingMessage)
 
             // Return End-to-End ACK back to source if unicast
-            if (destination != Message.BROADCAST_DESTINATION) {
+            if (destination != Message.BROADCAST_DESTINATION && packet.header.type != MessageType.PEER_INFO) {
                 sendDeliveryAck(packet.header.sourceId, packet.header.messageId, packet.header.trekId)
+            }
+
+            // If broadcast packet, flood to other connected neighbors if TTL permits
+            if (destination == Message.BROADCAST_DESTINATION) {
+                val relayedPacket = packet.withDecrementedTtl()
+                if (relayedPacket != null) {
+                    val connectedPeers = peerManager.getConnectedPeers()
+                    connectedPeers.forEach { peer ->
+                        val addr = peer.bluetoothAddress
+                        if (addr != null && addr != senderAddress && peer.peerId != packet.header.sourceId) {
+                            bleManager?.sendPacket(addr, relayedPacket) {}
+                        }
+                    }
+                }
             }
 
             return ForwardingResult.DELIVERED_LOCALLY

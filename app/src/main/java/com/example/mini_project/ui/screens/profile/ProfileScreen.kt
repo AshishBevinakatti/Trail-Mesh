@@ -2,6 +2,7 @@ package com.example.mini_project.ui.screens.profile
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -141,7 +142,11 @@ fun ProfileScreen(
                 modifier = Modifier
                     .size(76.dp)
                     .background(TrailMeshColors.SurfaceCard, CircleShape)
-                    .border(2.dp, TrailMeshColors.MintSoft, CircleShape),
+                    .border(2.dp, TrailMeshColors.MintSoft, CircleShape)
+                    .clickable {
+                        editNameInput = localDisplayName
+                        showEditDialog = true
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -152,12 +157,28 @@ fun ProfileScreen(
                 )
             }
 
-            Text(
-                text = localDisplayName,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                color = TrailMeshColors.TextPrimary
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.clickable {
+                    editNameInput = localDisplayName
+                    showEditDialog = true
+                }
+            ) {
+                Text(
+                    text = localDisplayName,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TrailMeshColors.TextPrimary
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Default.Edit,
+                    contentDescription = "Edit Name",
+                    tint = TrailMeshColors.MintSoft,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
 
             Text(
                 text = "Trekker-${localNodeId.takeLast(4).uppercase()} • ${activeTrekName ?: "Solo Trekker"}",
@@ -211,7 +232,7 @@ fun ProfileScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.height(24.dp))
 
             // Primary Button: Edit Profile (Soft mint pill)
             Button(

@@ -62,7 +62,18 @@ class PeerManager(
         val currentTrekHash = BeaconPayload.computeTrekHash(activeTrekId)
         val isTrekMember = activeTrekId != null && (payload.trekIdHash == currentTrekHash)
 
+        val resolvedName = when {
+            payload.displayName.isNotBlank() -> payload.displayName
+            beacon.deviceName != null && !beacon.deviceName.startsWith("Trekker-") -> beacon.deviceName
+            existing != null && existing.displayName.isNotBlank() && !existing.displayName.startsWith("Trekker-") -> existing.displayName
+            beacon.deviceName != null -> beacon.deviceName
+            else -> existing?.displayName ?: "Trekker-$peerId"
+        }
+
+        val nameChanged = existing != null && existing.displayName != resolvedName
+
         val updatedPeer = existing?.copy(
+            displayName = resolvedName,
             lastSeen = System.currentTimeMillis(),
             rssi = smoothedRssi,
             batteryLevel = payload.batteryLevel,
@@ -70,7 +81,7 @@ class PeerManager(
             trekId = if (isTrekMember) activeTrekId else existing.trekId
         ) ?: Peer(
             peerId = peerId,
-            displayName = beacon.deviceName ?: "Trekker-$peerId",
+            displayName = resolvedName,
             trekId = if (isTrekMember) activeTrekId else null,
             connectionState = ConnectionState.DISCONNECTED,
             lastSeen = System.currentTimeMillis(),
@@ -83,8 +94,8 @@ class PeerManager(
         peerMap[peerId] = updatedPeer
         publishPeers()
 
-        if (isNew) {
-            Log.d(TAG, "[PEER] New peer discovered: $peerId (${updatedPeer.displayName}) at ${smoothedRssi}dBm")
+        if (isNew || nameChanged) {
+            Log.d(TAG, "[PEER] Peer ${if (isNew) "discovered" else "name updated"}: $peerId (${updatedPeer.displayName}) at ${smoothedRssi}dBm")
             onPeerDiscovered?.invoke(updatedPeer)
         }
     }
@@ -98,10 +109,26 @@ class PeerManager(
     }
 
     fun updatePeerDisplayName(peerId: String, newName: String) {
-        val peer = peerMap[peerId] ?: return
-        val updated = peer.copy(displayName = newName)
+        val trimmed = newName.trim()
+        if (trimmed.isBlank()) return
+        val peer = peerMap[peerId]
+        if (peer == null) {
+            val newPeer = Peer(
+                peerId = peerId,
+                displayName = trimmed,
+                connectionState = ConnectionState.DISCONNECTED,
+                lastSeen = System.currentTimeMillis()
+            )
+            peerMap[peerId] = newPeer
+            publishPeers()
+            onPeerDiscovered?.invoke(newPeer)
+            return
+        }
+        if (peer.displayName == trimmed) return
+        val updated = peer.copy(displayName = trimmed)
         peerMap[peerId] = updated
         publishPeers()
+        onPeerDiscovered?.invoke(updated)
     }
 
     fun getPeer(peerId: String): Peer? {

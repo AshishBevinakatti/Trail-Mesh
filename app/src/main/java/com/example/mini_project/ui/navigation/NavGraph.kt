@@ -73,7 +73,8 @@ fun AppNavGraph(
                 onTriggerSos = { navController.navigate(Screen.Sos.route) },
                 onOpenTrekDashboard = { navController.navigate(Screen.TrekDashboard.route) },
                 onOpenChat = { peerId -> navController.navigate(Screen.Chat.createRoute(peerId)) },
-                onOpenSettings = { navController.navigate(Screen.Settings.route) }
+                onOpenSettings = { navController.navigate(Screen.Settings.route) },
+                onOpenProfile = { navController.navigate(Screen.Profile.route) }
             )
         }
 
