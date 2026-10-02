@@ -2,6 +2,7 @@ package com.example.mini_project.ui.screens.topology
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,11 +20,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Hub
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,6 +38,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mini_project.ui.MainViewModel
+import com.example.mini_project.ui.theme.AlpinePineDark
+import com.example.mini_project.ui.theme.AlpinePineLight
+import com.example.mini_project.ui.theme.AlpinePinePrimary
+import com.example.mini_project.ui.theme.AlpinePineSoft
+import com.example.mini_project.ui.theme.MountainBorder
+import com.example.mini_project.ui.theme.SlateGranite
+import com.example.mini_project.ui.theme.SlateGraniteDark
+import com.example.mini_project.ui.theme.SlateGraniteLight
+import com.example.mini_project.ui.theme.SlateGraniteMuted
+import com.example.mini_project.ui.theme.TrailAmber
+import com.example.mini_project.ui.theme.TrailAmberLight
+import com.example.mini_project.ui.theme.TrailAmberSoft
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -66,42 +77,61 @@ fun TopologyScreen(
         // Topology Header
         Card(
             modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = AlpinePineSoft)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(14.dp),
+                    .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Default.Hub,
-                    contentDescription = "Topology Graph",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(28.dp)
-                )
-                Spacer(modifier = Modifier.width(12.dp))
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .background(AlpinePinePrimary, shape = CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Hub,
+                        contentDescription = "Trail Map",
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(14.dp))
+
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Dynamic Mesh Topology",
+                        text = "EXPEDITION TRAIL MAP",
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
+                        color = AlpinePinePrimary,
+                        letterSpacing = 1.sp
                     )
                     Text(
-                        text = "${allNodeIds.size} Vertices • Adjacency Graph Updates Live",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        text = "Live Mesh Topology",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        color = AlpinePineDark
+                    )
+                    Text(
+                        text = "${allNodeIds.size} hikers in network • Graph updates in real-time",
+                        fontSize = 12.sp,
+                        color = SlateGraniteMuted
                     )
                 }
             }
         }
 
-        // Visual Graph Canvas
+        // Tactical Visual Graph Canvas
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(240.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                .height(250.dp),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = SlateGraniteDark)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 val nodeCount = allNodeIds.size
@@ -110,13 +140,13 @@ fun TopologyScreen(
                     if (nodeCount == 1) {
                         map[localNodeId] = Offset(0.5f, 0.5f)
                     } else {
-                        // Place local node in center, others in a ring
+                        // Place local node in center, others in a ring around it
                         map[localNodeId] = Offset(0.5f, 0.5f)
                         val otherNodes = allNodeIds.filter { it != localNodeId }
                         otherNodes.forEachIndexed { index, id ->
                             val angle = (2 * Math.PI * index / otherNodes.size) - (Math.PI / 2)
-                            val x = 0.5f + 0.35f * cos(angle).toFloat()
-                            val y = 0.5f + 0.35f * sin(angle).toFloat()
+                            val x = 0.5f + 0.36f * cos(angle).toFloat()
+                            val y = 0.5f + 0.36f * sin(angle).toFloat()
                             map[id] = Offset(x, y)
                         }
                     }
@@ -127,33 +157,33 @@ fun TopologyScreen(
                     val w = size.width
                     val h = size.height
 
-                    // Draw Edges from Adjacency List or direct connected peers
-                    peers.filter { it.isDirectlyConnected }.forEach { peer ->
-                        val p1 = nodePositions[localNodeId]
-                        val p2 = nodePositions[peer.peerId]
-                        if (p1 != null && p2 != null) {
-                            drawLine(
-                                color = Color(0xFF4CAF50),
-                                start = Offset(p1.x * w, p1.y * h),
-                                end = Offset(p2.x * w, p2.y * h),
-                                strokeWidth = 4f
-                            )
-                        }
-                    }
-
-                    // Draw secondary edges from adjacency list
+                    // Draw secondary edges from adjacency list first (background links)
                     adjacencyList.forEach { (src, targets) ->
                         val p1 = nodePositions[src]
                         targets.forEach { target ->
                             val p2 = nodePositions[target]
                             if (p1 != null && p2 != null && src != localNodeId && target != localNodeId) {
                                 drawLine(
-                                    color = Color(0xFF64B5F6),
+                                    color = Color(0xFF64B5F6).copy(alpha = 0.6f),
                                     start = Offset(p1.x * w, p1.y * h),
                                     end = Offset(p2.x * w, p2.y * h),
                                     strokeWidth = 3f
                                 )
                             }
+                        }
+                    }
+
+                    // Draw direct connections from local node
+                    peers.filter { it.isDirectlyConnected }.forEach { peer ->
+                        val p1 = nodePositions[localNodeId]
+                        val p2 = nodePositions[peer.peerId]
+                        if (p1 != null && p2 != null) {
+                            drawLine(
+                                color = AlpinePineLight,
+                                start = Offset(p1.x * w, p1.y * h),
+                                end = Offset(p2.x * w, p2.y * h),
+                                strokeWidth = 5f
+                            )
                         }
                     }
 
@@ -163,48 +193,95 @@ fun TopologyScreen(
                         if (pos != null) {
                             val isLocal = id == localNodeId
                             val center = Offset(pos.x * w, pos.y * h)
-                            drawCircle(
-                                color = if (isLocal) Color(0xFF1E88E5) else Color(0xFF43A047),
-                                radius = if (isLocal) 24f else 18f,
-                                center = center
-                            )
-                            drawCircle(
-                                color = Color.White,
-                                radius = if (isLocal) 24f else 18f,
-                                center = center,
-                                style = Stroke(width = 2f)
-                            )
+
+                            if (isLocal) {
+                                // Outer glow ring for local node
+                                drawCircle(
+                                    color = TrailAmber.copy(alpha = 0.25f),
+                                    radius = 32f,
+                                    center = center
+                                )
+                                drawCircle(
+                                    color = TrailAmber,
+                                    radius = 20f,
+                                    center = center
+                                )
+                                drawCircle(
+                                    color = Color.White,
+                                    radius = 20f,
+                                    center = center,
+                                    style = Stroke(width = 2.5f)
+                                )
+                            } else {
+                                drawCircle(
+                                    color = AlpinePineLight,
+                                    radius = 16f,
+                                    center = center
+                                )
+                                drawCircle(
+                                    color = Color.White,
+                                    radius = 16f,
+                                    center = center,
+                                    style = Stroke(width = 2f)
+                                )
+                            }
                         }
                     }
                 }
 
-                // Legend at bottom corner
+                // Legend at bottom
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(8.dp)
-                        .background(Color.Black.copy(alpha = 0.5f), shape = RoundedCornerShape(4.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(10.dp)
+                        .background(Color.Black.copy(alpha = 0.65f), shape = RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Blue: You", color = Color(0xFF90CAF9), fontSize = 10.sp)
-                    Text("Green: Mesh Link", color = Color(0xFFA5D6A7), fontSize = 10.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(modifier = Modifier.size(8.dp).background(TrailAmber, CircleShape))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("You", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(modifier = Modifier.size(8.dp).background(AlpinePineLight, CircleShape))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Hikers", color = Color.White, fontSize = 10.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(modifier = Modifier.size(12.dp, 2.dp).background(AlpinePineLight))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Direct Link", color = Color.White, fontSize = 10.sp)
+                    }
                 }
             }
         }
 
-        // Adjacency List View
-        Text(
-            text = "Adjacency Table (Ad-Hoc Graph)",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
-        )
+        // Relay Links List
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Trail Relay Links",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = SlateGranite
+            )
+            Text(
+                text = "Who can reach whom",
+                fontSize = 11.sp,
+                color = SlateGraniteMuted
+            )
+        }
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // Local node's direct neighbors
             item {
-                AdjacencyRow(
-                    nodeId = "$localNodeId (You)",
+                TrailLinkRow(
+                    nodeName = "$localDisplayName (You)",
+                    isLocal = true,
                     neighbors = peers.filter { it.isDirectlyConnected }.map { it.displayName }
                 )
             }
@@ -213,12 +290,13 @@ fun TopologyScreen(
             items(peers) { peer ->
                 val directNeighbors = adjacencyList[peer.peerId]?.toList() ?: emptyList()
                 val displayNeighbors = if (peer.isDirectlyConnected) {
-                    listOf("You ($localDisplayName)") + directNeighbors
+                    listOf("$localDisplayName (You)") + directNeighbors
                 } else {
                     directNeighbors
                 }
-                AdjacencyRow(
-                    nodeId = peer.displayName,
+                TrailLinkRow(
+                    nodeName = peer.displayName,
+                    isLocal = false,
                     neighbors = displayNeighbors
                 )
             }
@@ -227,9 +305,12 @@ fun TopologyScreen(
 }
 
 @Composable
-private fun AdjacencyRow(nodeId: String, neighbors: List<String>) {
+private fun TrailLinkRow(nodeName: String, isLocal: Boolean, neighbors: List<String>) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MountainBorder, RoundedCornerShape(12.dp)),
+        shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Row(
@@ -238,17 +319,30 @@ private fun AdjacencyRow(nodeId: String, neighbors: List<String>) {
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .background(
+                        if (isLocal) TrailAmber else AlpinePineLight,
+                        shape = CircleShape
+                    )
+            )
+
+            Spacer(modifier = Modifier.width(10.dp))
+
             Text(
-                text = nodeId,
+                text = nodeName,
                 fontWeight = FontWeight.Bold,
                 fontSize = 13.sp,
+                color = if (isLocal) AlpinePineDark else SlateGranite,
                 modifier = Modifier.width(130.dp)
             )
 
             Text(
-                text = if (neighbors.isEmpty()) "[No direct neighbors]" else "→ [${neighbors.joinToString(", ")}]",
+                text = if (neighbors.isEmpty()) "• Out of direct range" else "➔ ${neighbors.joinToString(", ")}",
                 fontSize = 12.sp,
-                color = if (neighbors.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF2E7D32)
+                color = if (neighbors.isEmpty()) SlateGraniteMuted else AlpinePineDark,
+                fontWeight = if (neighbors.isNotEmpty()) FontWeight.Medium else FontWeight.Normal
             )
         }
     }

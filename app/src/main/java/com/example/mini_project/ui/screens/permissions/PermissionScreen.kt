@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,9 +24,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothDisabled
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -45,6 +47,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mini_project.ui.MainViewModel
+import com.example.mini_project.ui.theme.AlpinePineDark
+import com.example.mini_project.ui.theme.AlpinePinePrimary
+import com.example.mini_project.ui.theme.AlpinePineSoft
+import com.example.mini_project.ui.theme.FlareRed
+import com.example.mini_project.ui.theme.FlareRedSoft
+import com.example.mini_project.ui.theme.MountainBorder
+import com.example.mini_project.ui.theme.SlateGranite
+import com.example.mini_project.ui.theme.SlateGraniteLight
+import com.example.mini_project.ui.theme.SlateGraniteMuted
+import com.example.mini_project.ui.theme.TrailAmber
+import com.example.mini_project.ui.theme.TrailAmberSoft
 
 @Composable
 fun PermissionScreen(
@@ -76,15 +89,15 @@ fun PermissionScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        // Main Status Icon Badge
+        // Alpine Expedition Badge
         Box(
             modifier = Modifier
-                .size(88.dp)
+                .size(92.dp)
                 .background(
                     when {
-                        isMeshReady -> Color(0xFFE8F5E9)
-                        !isBluetoothEnabled -> Color(0xFFFFF3E0)
-                        else -> MaterialTheme.colorScheme.primaryContainer
+                        isMeshReady -> AlpinePineSoft
+                        !isBluetoothEnabled -> TrailAmberSoft
+                        else -> SlateGraniteLight
                     },
                     shape = CircleShape
                 ),
@@ -97,53 +110,60 @@ fun PermissionScreen(
                     else -> Icons.Default.Bluetooth
                 },
                 contentDescription = "Bluetooth Status",
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(50.dp),
                 tint = when {
-                    isMeshReady -> Color(0xFF2E7D32)
-                    !isBluetoothEnabled -> Color(0xFFE65100)
-                    else -> MaterialTheme.colorScheme.primary
+                    isMeshReady -> AlpinePinePrimary
+                    !isBluetoothEnabled -> TrailAmber
+                    else -> SlateGranite
                 }
             )
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
         // Main Headline
         Text(
             text = when {
-                isMeshReady -> "Bluetooth is ON"
-                !isPermissionsGranted -> "Bluetooth Permissions Required"
+                isMeshReady -> "Bluetooth is ON & Ready"
+                !isPermissionsGranted -> "Mesh Radio Permissions"
                 else -> "Turn On Bluetooth"
             },
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
-            color = if (isMeshReady) Color(0xFF2E7D32) else MaterialTheme.colorScheme.onSurface
+            color = if (isMeshReady) AlpinePineDark else SlateGranite
         )
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Subtitle explanation
+        // Subtitle
         Text(
             text = when {
-                isMeshReady -> "Bluetooth is enabled and your device is ready to discover nearby peers and route mesh packets completely offline."
-                !isPermissionsGranted -> "TrailMesh needs permission to use Bluetooth Low Energy to scan for peers and relay offline messages along the trail."
-                else -> "Bluetooth is currently turned OFF. Please enable Bluetooth so TrailMesh can activate the offline mesh radio."
+                isMeshReady -> "Your device is primed to discover nearby hikers and relay messages completely offline along the trail."
+                !isPermissionsGranted -> "TrailMesh needs permission to use Bluetooth Low Energy so companions can discover your phone and relay trail packets."
+                else -> "Bluetooth is currently turned OFF. Enable it to activate the offline mesh radio and join your group."
             },
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = SlateGraniteMuted,
+            lineHeight = 20.sp,
+            modifier = Modifier.padding(horizontal = 8.dp)
         )
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(26.dp))
 
         // Live Hardware & Permission Status Card
         Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-            shape = RoundedCornerShape(12.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MountainBorder, RoundedCornerShape(16.dp)),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 StatusRow(
                     label = "Bluetooth Hardware",
                     statusText = if (isBluetoothEnabled) "Bluetooth is ON" else "Bluetooth is OFF",
@@ -152,14 +172,14 @@ fun PermissionScreen(
                 )
 
                 StatusRow(
-                    label = "Mesh Permissions",
+                    label = "BLE Mesh Permissions",
                     statusText = if (isPermissionsGranted) "Granted" else "Permissions Needed",
                     isSuccess = isPermissionsGranted,
                     icon = Icons.Default.Security
                 )
 
                 StatusRow(
-                    label = "Mesh Radio Subsystem",
+                    label = "Offline Radio Subsystem",
                     statusText = if (isMeshReady) "Ready to Transmit" else "Awaiting Setup",
                     isSuccess = isMeshReady,
                     icon = Icons.Default.Radio
@@ -176,13 +196,15 @@ fun PermissionScreen(
                     onClick = {
                         permissionLauncher.launch(PermissionUtils.getRequiredPermissions())
                     },
+                    colors = ButtonDefaults.buttonColors(containerColor = AlpinePinePrimary),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp)
+                        .height(52.dp)
                 ) {
-                    Icon(Icons.Default.Security, contentDescription = null)
+                    Icon(Icons.Default.Security, contentDescription = null, tint = Color.White)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Grant Bluetooth Permissions", fontWeight = FontWeight.Bold)
+                    Text("Grant Bluetooth Permissions", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 }
             }
 
@@ -193,33 +215,34 @@ fun PermissionScreen(
                             val enableBtIntent = Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
                             enableBluetoothLauncher.launch(enableBtIntent)
                         } catch (e: Exception) {
-                            // Fallback to Bluetooth settings if direct intent fails
                             val settingsIntent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
                             context.startActivity(settingsIntent)
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE65100)),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrailAmber),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp)
+                        .height(52.dp)
                 ) {
-                    Icon(Icons.Default.Bluetooth, contentDescription = null)
+                    Icon(Icons.Default.Bluetooth, contentDescription = null, tint = Color.White)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Turn On Bluetooth", fontWeight = FontWeight.Bold)
+                    Text("Turn On Bluetooth", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 }
             }
 
             else -> {
                 Button(
                     onClick = onAllGranted,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                    colors = ButtonDefaults.buttonColors(containerColor = AlpinePinePrimary),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp)
+                        .height(52.dp)
                 ) {
-                    Icon(Icons.Default.CheckCircle, contentDescription = null)
+                    Icon(Icons.Default.Explore, contentDescription = null, tint = Color.White)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Continue to TrailMesh", fontWeight = FontWeight.Bold)
+                    Text("Enter TrailMesh Expedition", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 }
             }
         }
@@ -237,29 +260,42 @@ private fun StatusRow(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (isSuccess) Color(0xFF2E7D32) else Color(0xFFC62828),
-            modifier = Modifier.size(22.dp)
-        )
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .background(
+                    if (isSuccess) AlpinePineSoft else FlareRedSoft,
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isSuccess) AlpinePinePrimary else FlareRed,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
         Spacer(modifier = Modifier.width(12.dp))
+
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
                 fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = SlateGraniteMuted
             )
             Text(
                 text = statusText,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (isSuccess) Color(0xFF2E7D32) else Color(0xFFC62828)
+                color = if (isSuccess) AlpinePineDark else FlareRed
             )
         }
+
         Text(
             text = if (isSuccess) "✓" else "✕",
-            color = if (isSuccess) Color(0xFF2E7D32) else Color(0xFFC62828),
+            color = if (isSuccess) AlpinePinePrimary else FlareRed,
             fontWeight = FontWeight.Bold,
             fontSize = 16.sp
         )

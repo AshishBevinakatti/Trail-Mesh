@@ -15,14 +15,22 @@ import androidx.compose.ui.unit.sp
 import com.example.mini_project.domain.model.MessageStatus
 import com.example.mini_project.domain.model.PacketPriority
 import com.example.mini_project.domain.model.ProximityLevel
+import com.example.mini_project.ui.theme.AlpinePineDark
+import com.example.mini_project.ui.theme.AlpinePineSoft
+import com.example.mini_project.ui.theme.FlareRed
+import com.example.mini_project.ui.theme.FlareRedSoft
+import com.example.mini_project.ui.theme.SlateGraniteLight
+import com.example.mini_project.ui.theme.SlateGraniteMuted
+import com.example.mini_project.ui.theme.TrailAmberDark
+import com.example.mini_project.ui.theme.TrailAmberSoft
 
 @Composable
 fun ProximityBadge(proximity: ProximityLevel, modifier: Modifier = Modifier) {
     val (bgColor, textColor, label) = when (proximity) {
-        ProximityLevel.NEAR -> Triple(Color(0xFFE8F5E9), Color(0xFF2E7D32), "NEAR (~10m)")
-        ProximityLevel.MEDIUM -> Triple(Color(0xFFFFF9C4), Color(0xFFF57F17), "MEDIUM (~25m)")
-        ProximityLevel.FAR -> Triple(Color(0xFFFFEBEE), Color(0xFFC62828), "FAR (>30m)")
-        ProximityLevel.UNKNOWN -> Triple(Color(0xFFEEEEEE), Color(0xFF616161), "UNKNOWN")
+        ProximityLevel.NEAR -> Triple(AlpinePineSoft, AlpinePineDark, "NEARBY (~10m)")
+        ProximityLevel.MEDIUM -> Triple(TrailAmberSoft, TrailAmberDark, "MID-RANGE (~25m)")
+        ProximityLevel.FAR -> Triple(FlareRedSoft, FlareRed, "DISTANT (>30m)")
+        ProximityLevel.UNKNOWN -> Triple(SlateGraniteLight, SlateGraniteMuted, "DETECTING")
     }
 
     Box(
@@ -42,12 +50,12 @@ fun ProximityBadge(proximity: ProximityLevel, modifier: Modifier = Modifier) {
 @Composable
 fun MessageStatusBadge(status: MessageStatus, modifier: Modifier = Modifier) {
     val (bgColor, textColor, label) = when (status) {
-        MessageStatus.QUEUED -> Triple(Color(0xFFEDE7F6), Color(0xFF512DA8), "QUEUED")
-        MessageStatus.SENDING -> Triple(Color(0xFFE1F5FE), Color(0xFF0277BD), "SENDING")
-        MessageStatus.FORWARDED -> Triple(Color(0xFFFFF3E0), Color(0xFFE65100), "FORWARDED (HOP-ACK)")
-        MessageStatus.DELIVERED -> Triple(Color(0xFFE8F5E9), Color(0xFF2E7D32), "DELIVERED (E2E-ACK)")
-        MessageStatus.FAILED -> Triple(Color(0xFFFFEBEE), Color(0xFFC62828), "FAILED")
-        MessageStatus.RETRYING -> Triple(Color(0xFFFFFDE7), Color(0xFFF57F17), "RETRYING")
+        MessageStatus.QUEUED -> Triple(SlateGraniteLight, SlateGraniteMuted, "SAVED (OFFLINE)")
+        MessageStatus.SENDING -> Triple(TrailAmberSoft, TrailAmberDark, "SENDING...")
+        MessageStatus.FORWARDED -> Triple(TrailAmberSoft, TrailAmberDark, "HOPPING (RELAY)")
+        MessageStatus.DELIVERED -> Triple(AlpinePineSoft, AlpinePineDark, "DELIVERED ✓")
+        MessageStatus.FAILED -> Triple(FlareRedSoft, FlareRed, "UNDELIVERED")
+        MessageStatus.RETRYING -> Triple(TrailAmberSoft, TrailAmberDark, "RETRYING...")
     }
 
     Box(
@@ -67,9 +75,9 @@ fun MessageStatusBadge(status: MessageStatus, modifier: Modifier = Modifier) {
 @Composable
 fun PriorityBadge(priority: PacketPriority, modifier: Modifier = Modifier) {
     val (bgColor, textColor, label) = when (priority) {
-        PacketPriority.HIGH -> Triple(Color(0xFFFFEBEE), Color(0xFFC62828), "HIGH (SOS)")
-        PacketPriority.MEDIUM -> Triple(Color(0xFFE3F2FD), Color(0xFF1565C0), "MEDIUM (TEXT)")
-        PacketPriority.LOW -> Triple(Color(0xFFF3E5F5), Color(0xFF6A1B9A), "LOW (IMAGE)")
+        PacketPriority.HIGH -> Triple(FlareRedSoft, FlareRed, "EMERGENCY SOS")
+        PacketPriority.MEDIUM -> Triple(AlpinePineSoft, AlpinePineDark, "TRAIL CHAT")
+        PacketPriority.LOW -> Triple(SlateGraniteLight, SlateGraniteMuted, "PHOTO PACKET")
     }
 
     Box(
@@ -85,3 +93,4 @@ fun PriorityBadge(priority: PacketPriority, modifier: Modifier = Modifier) {
         )
     }
 }
+

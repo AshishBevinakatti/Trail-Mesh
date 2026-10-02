@@ -1,6 +1,7 @@
 package com.example.mini_project.ui.screens.route
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,10 +20,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-
+import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -40,9 +43,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.mini_project.domain.model.Peer
 import com.example.mini_project.domain.model.Route
 import com.example.mini_project.ui.MainViewModel
+import com.example.mini_project.ui.theme.AlpinePineDark
+import com.example.mini_project.ui.theme.AlpinePineLight
+import com.example.mini_project.ui.theme.AlpinePinePrimary
+import com.example.mini_project.ui.theme.AlpinePineSoft
+import com.example.mini_project.ui.theme.MountainBorder
+import com.example.mini_project.ui.theme.SlateGranite
+import com.example.mini_project.ui.theme.SlateGraniteLight
+import com.example.mini_project.ui.theme.SlateGraniteMuted
+import com.example.mini_project.ui.theme.TrailAmber
+import com.example.mini_project.ui.theme.TrailAmberSoft
 
 @Composable
 fun RouteToFriendScreen(
@@ -74,56 +86,111 @@ fun RouteToFriendScreen(
         modifier = Modifier
             .fillMaxSize()
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Destination Selector Header
         Text(
-            text = "Select Destination Peer",
+            text = "Select Hiker to Locate Path",
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            color = SlateGranite
         )
 
-        LazyColumn(
-            modifier = Modifier.height(110.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            items(peers) { peer ->
-                val isSelected = peer.peerId == selectedPeerId
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { selectedPeerId = peer.peerId },
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
-                    ),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Row(
+        if (peers.isEmpty()) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MountainBorder, RoundedCornerShape(12.dp)),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Text(
+                    text = "No hikers detected in range yet. Open Trail Radar to scan for companions.",
+                    fontSize = 13.sp,
+                    color = SlateGraniteMuted,
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.height(115.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(peers) { peer ->
+                    val isSelected = peer.peerId == selectedPeerId
+                    Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .clickable { selectedPeerId = peer.peerId }
+                            .then(
+                                if (isSelected) Modifier.border(1.5.dp, AlpinePinePrimary, RoundedCornerShape(10.dp))
+                                else Modifier.border(1.dp, MountainBorder, RoundedCornerShape(10.dp))
+                            ),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isSelected) AlpinePineSoft else MaterialTheme.colorScheme.surface
+                        ),
+                        shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text(
-                            text = peer.displayName,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            fontSize = 14.sp,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = if (peer.isDirectlyConnected) "Direct" else "Multi-hop",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .background(
+                                        if (isSelected) AlpinePinePrimary else SlateGraniteLight,
+                                        shape = CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = peer.displayName.take(1).uppercase(),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = if (isSelected) Color.White else SlateGranite
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(10.dp))
+
+                            Text(
+                                text = peer.displayName,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 14.sp,
+                                color = if (isSelected) AlpinePineDark else SlateGranite,
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            Box(
+                                modifier = Modifier
+                                    .background(
+                                        if (peer.isDirectlyConnected) AlpinePineLight.copy(alpha = 0.2f) else TrailAmberSoft,
+                                        shape = RoundedCornerShape(6.dp)
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = if (peer.isDirectlyConnected) "Direct (1 Hop)" else "Multi-hop Relay",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (peer.isDirectlyConnected) AlpinePineDark else TrailAmber
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // Route Visualization Card
+        // Active Mesh Route Card
         Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MountainBorder, RoundedCornerShape(16.dp)),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(
@@ -131,20 +198,32 @@ fun RouteToFriendScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Route,
+                            contentDescription = null,
+                            tint = AlpinePinePrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "TRAIL MESH PATH",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AlpinePinePrimary,
+                            letterSpacing = 1.sp
+                        )
+                    }
+
                     Text(
-                        text = "ACTIVE MESH PATH",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "Hop Count: ${activeRoute?.hopCount ?: 0}",
+                        text = if (activeRoute != null) "Hops: ${activeRoute.hopCount}" else "Standby",
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        color = SlateGraniteMuted
                     )
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 if (activeRoute != null && activeRoute.path.isNotEmpty()) {
                     Column(
@@ -157,7 +236,7 @@ fun RouteToFriendScreen(
                             val nodeName = when {
                                 isSource -> "You ($localDisplayName)"
                                 isDestination -> selectedPeer?.displayName ?: "Destination ($nodeId)"
-                                else -> peers.find { it.peerId == nodeId }?.displayName ?: "Relay ($nodeId)"
+                                else -> peers.find { it.peerId == nodeId }?.displayName ?: "Relay Companion ($nodeId)"
                             }
 
                             HopNodeItem(
@@ -168,12 +247,17 @@ fun RouteToFriendScreen(
                             )
 
                             if (index < activeRoute.path.size - 1) {
-                                Icon(
-                                    imageVector = Icons.Default.KeyboardArrowDown,
-                                    contentDescription = "Relays to",
-                                    tint = Color(0xFF2E7D32),
-                                    modifier = Modifier.size(24.dp)
-                                )
+                                Box(
+                                    modifier = Modifier.padding(vertical = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowDownward,
+                                        contentDescription = "Forwarded to",
+                                        tint = AlpinePinePrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -181,27 +265,38 @@ fun RouteToFriendScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 20.dp),
+                            .padding(vertical = 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Route,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(36.dp)
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(50.dp)
+                                .background(SlateGraniteLight, shape = CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Route,
+                                contentDescription = null,
+                                tint = SlateGraniteMuted,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "No Current Route Found",
+                            text = "No Direct Route Discovered Yet",
                             fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
+                            fontSize = 15.sp,
+                            color = SlateGranite
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Destination is currently out of range and has no active relay. Messages will be stored in queue until a route is discovered.",
+                            text = "This hiker is currently beyond direct radio reach and has no relay in range. Any message you send will be stored safely and forwarded as soon as a relay appears.",
                             fontSize = 12.sp,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = SlateGraniteMuted,
+                            lineHeight = 17.sp,
+                            modifier = Modifier.padding(horizontal = 12.dp)
                         )
                     }
                 }
@@ -213,12 +308,24 @@ fun RouteToFriendScreen(
         if (selectedPeerId != null) {
             Button(
                 onClick = { onStartChat(selectedPeerId ?: "") },
-                modifier = Modifier.fillMaxWidth()
+                colors = ButtonDefaults.buttonColors(containerColor = AlpinePinePrimary),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
             ) {
-                Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null)
-
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Chat,
+                    contentDescription = null,
+                    tint = Color.White
+                )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Chat with ${selectedPeer?.displayName ?: "Node"}")
+                Text(
+                    text = "Trail Chat with ${selectedPeer?.displayName ?: "Companion"}",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = Color.White
+                )
             }
         }
     }
@@ -232,39 +339,69 @@ private fun HopNodeItem(
     isDestination: Boolean
 ) {
     val bgColor = when {
-        isSource -> Color(0xFFE3F2FD)
+        isSource -> AlpinePineSoft
         isDestination -> Color(0xFFE8F5E9)
-        else -> Color(0xFFFFF3E0)
+        else -> TrailAmberSoft
     }
 
     val textColor = when {
-        isSource -> Color(0xFF1565C0)
-        isDestination -> Color(0xFF2E7D32)
-        else -> Color(0xFFE65100)
+        isSource -> AlpinePineDark
+        isDestination -> Color(0xFF1B5E20)
+        else -> TrailAmber
     }
 
     val badgeLabel = when {
-        isSource -> "ORIGIN"
-        isDestination -> "DESTINATION"
-        else -> "RELAY NODE"
+        isSource -> "YOUR PHONE (ORIGIN)"
+        isDestination -> "DESTINATION HIKER"
+        else -> "RELAY HIKER"
     }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(bgColor, shape = RoundedCornerShape(10.dp))
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .background(bgColor, shape = RoundedCornerShape(12.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text(text = name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = textColor)
-                Text(text = "Node: $nodeId", fontSize = 10.sp, color = textColor.copy(alpha = 0.8f))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = if (isSource || isDestination) Icons.Default.Person else Icons.AutoMirrored.Filled.DirectionsWalk,
+                    contentDescription = null,
+                    tint = textColor,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = name,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = textColor
+                    )
+                    Text(
+                        text = "ID: ${nodeId.take(12)}",
+                        fontSize = 10.sp,
+                        color = textColor.copy(alpha = 0.75f)
+                    )
+                }
             }
-            Text(text = badgeLabel, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = textColor)
+
+            Box(
+                modifier = Modifier
+                    .background(Color.White.copy(alpha = 0.7f), shape = RoundedCornerShape(6.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = badgeLabel,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = textColor
+                )
+            }
         }
     }
 }

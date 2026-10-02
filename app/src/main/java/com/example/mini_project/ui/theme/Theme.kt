@@ -1,6 +1,5 @@
 package com.example.mini_project.ui.theme
 
-import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -9,35 +8,57 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
 private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
+    primary = AlpinePineLight,
+    onPrimary = SlateGraniteDark,
+    primaryContainer = AlpinePineDark,
+    onPrimaryContainer = AlpinePineSoft,
+    secondary = TrailAmberLight,
+    onSecondary = SlateGraniteDark,
+    secondaryContainer = TrailAmberDark,
+    onSecondaryContainer = TrailAmberSoft,
+    tertiary = AlpinePineMedium,
+    background = SlateGraniteDark,
+    surface = SlateGranite,
+    surfaceVariant = SlateGraniteMedium,
+    onBackground = MountainSnowBackground,
+    onSurface = MountainSnowBackground,
+    onSurfaceVariant = MountainBorder,
+    error = FlareRed,
+    errorContainer = FlareRedDark,
+    onError = Color.White
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
-
-    /* Other default colors to override
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE),
+    primary = AlpinePinePrimary,
     onPrimary = Color.White,
+    primaryContainer = AlpinePineSoft,
+    onPrimaryContainer = AlpinePineDark,
+    secondary = TrailAmber,
     onSecondary = Color.White,
-    onTertiary = Color.White,
-    onBackground = Color(0xFF1C1B1F),
-    onSurface = Color(0xFF1C1B1F),
-    */
+    secondaryContainer = TrailAmberSoft,
+    onSecondaryContainer = TrailAmberDark,
+    tertiary = AlpinePineMedium,
+    background = MountainSnowBackground,
+    surface = MountainSurface,
+    surfaceVariant = MountainSurfaceVariant,
+    onBackground = SlateGranite,
+    onSurface = SlateGranite,
+    onSurfaceVariant = SlateGraniteMedium,
+    error = FlareRed,
+    errorContainer = FlareRedSoft,
+    onError = Color.White,
+    outline = MountainBorder
 )
 
 @Composable
 fun MiniprojectTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
-    dynamicColor: Boolean = true,
+    // Default to false so TrailMesh's handcrafted Alpine theme displays consistently
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {
@@ -45,7 +66,6 @@ fun MiniprojectTheme(
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
     }

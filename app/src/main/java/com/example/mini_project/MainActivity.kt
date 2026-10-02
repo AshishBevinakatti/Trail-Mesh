@@ -8,6 +8,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothDisabled
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -88,11 +90,37 @@ fun MainAppScreen(viewModel: MainViewModel) {
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        text = "TrailMesh",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .background(Color(0xFFD8F3DC), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Terrain,
+                                contentDescription = null,
+                                tint = Color(0xFF2D6A4F),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "TrailMesh",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
+                                color = Color(0xFF1B4332)
+                            )
+                            Text(
+                                text = "OFFLINE EXPEDITION",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp,
+                                color = Color(0xFF40916C)
+                            )
+                        }
+                    }
                 },
                 actions = {
                     // Live Bluetooth Hardware Status Pill
@@ -218,12 +246,20 @@ fun MainAppScreen(viewModel: MainViewModel) {
                         },
                         colors = if (isSos) {
                             NavigationBarItemDefaults.colors(
-                                selectedIconColor = Color(0xFFC62828),
-                                selectedTextColor = Color(0xFFC62828),
-                                indicatorColor = Color(0xFFFFEBEE)
+                                selectedIconColor = Color(0xFFDC2626),
+                                selectedTextColor = Color(0xFFDC2626),
+                                indicatorColor = Color(0xFFFEE2E2),
+                                unselectedIconColor = Color(0xFF64748B),
+                                unselectedTextColor = Color(0xFF64748B)
                             )
                         } else {
-                            NavigationBarItemDefaults.colors()
+                            NavigationBarItemDefaults.colors(
+                                selectedIconColor = Color(0xFF1B4332),
+                                selectedTextColor = Color(0xFF1B4332),
+                                indicatorColor = Color(0xFFD8F3DC),
+                                unselectedIconColor = Color(0xFF64748B),
+                                unselectedTextColor = Color(0xFF64748B)
+                            )
                         }
                     )
                 }

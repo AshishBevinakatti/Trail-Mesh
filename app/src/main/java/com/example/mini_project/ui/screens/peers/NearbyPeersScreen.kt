@@ -1,6 +1,7 @@
 package com.example.mini_project.ui.screens.peers
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,15 +16,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.BluetoothSearching
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Route
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,10 +40,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.mini_project.domain.model.ConnectionState
 import com.example.mini_project.domain.model.Peer
 import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.components.ProximityBadge
+import com.example.mini_project.ui.theme.AlpinePineDark
+import com.example.mini_project.ui.theme.AlpinePineLight
+import com.example.mini_project.ui.theme.AlpinePinePrimary
+import com.example.mini_project.ui.theme.AlpinePineSoft
+import com.example.mini_project.ui.theme.MountainBorder
+import com.example.mini_project.ui.theme.SlateGranite
+import com.example.mini_project.ui.theme.SlateGraniteLight
+import com.example.mini_project.ui.theme.SlateGraniteMuted
+import com.example.mini_project.ui.theme.TrailAmber
+import com.example.mini_project.ui.theme.TrailAmberSoft
 
 @Composable
 fun NearbyPeersScreen(
@@ -57,91 +71,139 @@ fun NearbyPeersScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Radio Status Header
+        // Trail Radar Status Header
         Card(
             modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = AlpinePineSoft)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(14.dp),
+                    .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(46.dp)
                         .background(
-                            if (isScanning) Color(0xFFE8F5E9) else Color(0xFFEEEEEE),
+                            if (isScanning) AlpinePinePrimary else SlateGraniteMuted,
                             shape = CircleShape
                         ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.BluetoothSearching,
-                        contentDescription = "BLE Radio",
-                        tint = if (isScanning) Color(0xFF2E7D32) else Color(0xFF757575)
+                        imageVector = if (isScanning) Icons.Default.Explore else Icons.AutoMirrored.Filled.BluetoothSearching,
+                        contentDescription = "Trail Radar",
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
                     )
-
                 }
 
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(14.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "TRAIL RADAR",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = AlpinePinePrimary,
+                            letterSpacing = 1.sp
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .background(
+                                    if (isScanning) AlpinePinePrimary else TrailAmber,
+                                    shape = CircleShape
+                                )
+                        )
+                    }
+
                     Text(
-                        text = if (isScanning) "Active BLE Mesh Scanning" else "BLE Radio Ready",
+                        text = if (isScanning) "Listening for Nearby Hikers" else "Radar Radio Standby",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
+                        fontSize = 16.sp,
+                        color = AlpinePineDark
                     )
+
                     Text(
-                        text = "Advertising: ${if (isAdvertising) "Active" else "Idle"} • Scanned: ${peers.size} nodes",
+                        text = "${peers.size} in range • Radio beacon: ${if (isAdvertising) "Broadcasting" else "Standby"}",
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = SlateGraniteMuted
                     )
                 }
             }
         }
 
-        Text(
-            text = "Discovered Nodes (${peers.size})",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
-        )
+        // Section Title
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Hikers in Range (${peers.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = SlateGranite
+            )
+            Text(
+                text = "Auto-refreshed via BLE",
+                fontSize = 11.sp,
+                color = SlateGraniteMuted
+            )
+        }
 
         if (peers.isEmpty()) {
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MountainBorder, RoundedCornerShape(16.dp)),
+                shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(
-                    modifier = Modifier.padding(24.dp),
+                    modifier = Modifier.padding(28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.BluetoothSearching,
-                        contentDescription = null,
-                        modifier = Modifier.size(48.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(60.dp)
+                            .background(AlpinePineSoft, shape = CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.DirectionsWalk,
+                            contentDescription = null,
+                            modifier = Modifier.size(32.dp),
+                            tint = AlpinePinePrimary
+                        )
+                    }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                     Text(
-                        text = "Scanning for nearby TrailMesh devices...",
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 14.sp
+                        text = "No Hikers Within Bluetooth Range",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = SlateGranite
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Make sure nearby trek companions have TrailMesh running and Bluetooth enabled.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "When trekking companions come within ~30 meters with TrailMesh running, their devices will appear here automatically on your radar.",
+                        fontSize = 13.sp,
+                        color = SlateGraniteMuted,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        lineHeight = 18.sp
                     )
                 }
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(peers) { peer ->
-                    PeerListItem(
+                    HikerListItem(
                         peer = peer,
                         activeTrekId = activeTrekId,
                         onChat = { onChatWithPeer(peer.peerId) },
@@ -154,7 +216,7 @@ fun NearbyPeersScreen(
 }
 
 @Composable
-private fun PeerListItem(
+private fun HikerListItem(
     peer: Peer,
     activeTrekId: String?,
     onChat: () -> Unit,
@@ -164,7 +226,10 @@ private fun PeerListItem(
     val secondsAgo = (System.currentTimeMillis() - peer.lastSeen) / 1000
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MountainBorder, RoundedCornerShape(14.dp)),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Row(
@@ -173,11 +238,12 @@ private fun PeerListItem(
                 .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // Avatar
             Box(
                 modifier = Modifier
-                    .size(46.dp)
+                    .size(48.dp)
                     .background(
-                        if (peer.isDirectlyConnected) Color(0xFFC8E6C9) else MaterialTheme.colorScheme.surfaceVariant,
+                        if (peer.isDirectlyConnected) AlpinePineSoft else SlateGraniteLight,
                         shape = CircleShape
                     ),
                 contentAlignment = Alignment.Center
@@ -185,8 +251,8 @@ private fun PeerListItem(
                 Text(
                     text = peer.displayName.take(1).uppercase(),
                     fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
-                    color = if (peer.isDirectlyConnected) Color(0xFF1B5E20) else MaterialTheme.colorScheme.onSurfaceVariant
+                    fontSize = 19.sp,
+                    color = if (peer.isDirectlyConnected) AlpinePineDark else SlateGraniteMuted
                 )
             }
 
@@ -194,43 +260,90 @@ private fun PeerListItem(
 
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(text = peer.displayName, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text(
+                        text = peer.displayName,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = SlateGranite
+                    )
                     if (isSameTrek) {
                         Spacer(modifier = Modifier.width(6.dp))
                         Box(
                             modifier = Modifier
-                                .background(Color(0xFFE8F5E9), shape = CircleShape)
-                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                                .background(AlpinePineSoft, shape = RoundedCornerShape(6.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
-                            Text("TREK MEMBER", color = Color(0xFF2E7D32), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "TREK GROUP",
+                                color = AlpinePineDark,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
 
-                Text(
-                    text = "ID: ${peer.peerId} • RSSI: ${peer.rssi} dBm",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Spacer(modifier = Modifier.height(3.dp))
 
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.SignalCellularAlt,
+                        contentDescription = null,
+                        tint = if (peer.rssi > -70) AlpinePineLight else TrailAmber,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = "${peer.rssi} dBm • ${if (peer.isDirectlyConnected) "Direct link" else "Multi-hop"}",
+                        fontSize = 11.sp,
+                        color = SlateGraniteMuted
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Last seen: ${if (secondsAgo < 5) "just now" else "${secondsAgo}s ago"}",
+                    text = "Heard: ${if (secondsAgo < 5) "just now" else "${secondsAgo}s ago"}",
                     fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                    color = SlateGraniteMuted.copy(alpha = 0.8f)
                 )
 
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 ProximityBadge(proximity = peer.proximity)
             }
 
-            IconButton(onClick = onRoute) {
-                Icon(Icons.Default.Route, contentDescription = "View Route", tint = MaterialTheme.colorScheme.primary)
+            Spacer(modifier = Modifier.width(6.dp))
+
+            // Action: View Trail Route
+            FilledTonalIconButton(
+                onClick = onRoute,
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = SlateGraniteLight,
+                    contentColor = SlateGranite
+                )
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Route,
+                    contentDescription = "Trail Route",
+                    modifier = Modifier.size(20.dp)
+                )
             }
 
-            IconButton(onClick = onChat) {
-                Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Open Chat", tint = MaterialTheme.colorScheme.primary)
-            }
+            Spacer(modifier = Modifier.width(4.dp))
 
+            // Action: Trail Chat
+            FilledTonalIconButton(
+                onClick = onChat,
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = AlpinePineSoft,
+                    contentColor = AlpinePineDark
+                )
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Chat,
+                    contentDescription = "Trail Chat",
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }
