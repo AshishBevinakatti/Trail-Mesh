@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.sp
 import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.components.MountainBanner
 import com.example.mini_project.ui.components.TrailMeshTopBar
+import com.example.mini_project.domain.model.MessageType
+import com.example.mini_project.domain.model.TransferStatus
 import com.example.mini_project.ui.theme.TrailMeshColors
 import com.example.mini_project.ui.theme.TrailMeshShapes
 
@@ -56,6 +58,7 @@ fun ProfileScreen(
     val activeTrekName by viewModel.userPreferences.activeTrekNameFlow.collectAsState()
     val peers by viewModel.peers.collectAsState()
     val messages by viewModel.messages.collectAsState()
+    val transfers by viewModel.transfers.collectAsState()
 
     var showEditDialog by remember { mutableStateOf(false) }
     var editNameInput by remember { mutableStateOf(localDisplayName) }
@@ -157,12 +160,18 @@ fun ProfileScreen(
             )
 
             Text(
-                text = "Trekker-${localNodeId.takeLast(4).uppercase()} • ${activeTrekName ?: "Kudremukh Trek"}",
+                text = "Trekker-${localNodeId.takeLast(4).uppercase()} • ${activeTrekName ?: "Solo Trekker"}",
                 fontSize = 13.sp,
                 color = TrailMeshColors.TextSecondary
             )
 
             Spacer(modifier = Modifier.height(8.dp))
+
+            val completedImagesCount = transfers.count { it.status == TransferStatus.COMPLETED }
+            val uptimeMillis = android.os.SystemClock.elapsedRealtime()
+            val uptimeHours = java.util.concurrent.TimeUnit.MILLISECONDS.toHours(uptimeMillis)
+            val uptimeMins = java.util.concurrent.TimeUnit.MILLISECONDS.toMinutes(uptimeMillis) % 60
+            val uptimeDisplay = if (uptimeHours > 0) "${uptimeHours}h ${uptimeMins}m" else "${uptimeMins}m"
 
             // 2x2 Stats Grid (Screen 14 design)
             Column(
@@ -180,7 +189,7 @@ fun ProfileScreen(
                     )
                     ProfileStatCard(
                         title = "Images",
-                        value = "6",
+                        value = "$completedImagesCount",
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -191,12 +200,12 @@ fun ProfileScreen(
                 ) {
                     ProfileStatCard(
                         title = "Hikers Met",
-                        value = "${peers.size + 1}",
+                        value = "${peers.size}",
                         modifier = Modifier.weight(1f)
                     )
                     ProfileStatCard(
                         title = "Uptime",
-                        value = "4h 32m",
+                        value = uptimeDisplay,
                         modifier = Modifier.weight(1f)
                     )
                 }

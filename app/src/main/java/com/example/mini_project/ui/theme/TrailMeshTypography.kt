@@ -24,7 +24,7 @@ object TrailMeshTypography {
         color = TrailMeshColors.TextPrimary
     )
 
-    // Card Titles (e.g., "Kudremukh Trek", "Rahul", "Camp location")
+    // Card Titles (e.g., trek name, companion name, route title)
     val CardTitle = TextStyle(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.SemiBold,

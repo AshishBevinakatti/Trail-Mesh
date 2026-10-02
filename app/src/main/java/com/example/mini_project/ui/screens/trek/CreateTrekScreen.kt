@@ -54,8 +54,8 @@ fun CreateTrekScreen(
     onBackClick: () -> Unit = {},
     onTrekCreated: () -> Unit
 ) {
-    var trekName by remember { mutableStateOf("Kudremukh Trek") }
-    var description by remember { mutableStateOf("Weekend trek group") }
+    var trekName by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
     var isInviteOnly by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 

@@ -21,6 +21,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -124,10 +127,10 @@ fun TopologyScreen(
                     val otherNodes = allNodeIds.filter { it != localNodeId }
                     otherNodes.forEachIndexed { idx, id ->
                         val fixedX = when (idx % 4) {
-                            0 -> 0.68f // Rahul
-                            1 -> 0.78f // Sam
-                            2 -> 0.30f // Neha
-                            else -> 0.88f // John
+                            0 -> 0.68f // Node offset 0
+                            1 -> 0.78f // Node offset 1
+                            2 -> 0.30f // Node offset 2
+                            else -> 0.88f // Node offset 3
                         }
                         val fixedY = when (idx % 4) {
                             0 -> 0.58f
@@ -297,77 +300,115 @@ fun TopologyScreen(
             }
 
             // Bottom Selected Hiker Floating Card (Screen 7 design)
-            Card(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                shape = TrailMeshShapes.CardLarge,
-                colors = CardDefaults.cardColors(containerColor = TrailMeshColors.CreamWhite)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Avatar
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .background(TrailMeshColors.SurfaceDark, CircleShape),
-                            contentAlignment = Alignment.Center
+            if (selectedPeer != null) {
+                Card(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    shape = TrailMeshShapes.CardLarge,
+                    colors = CardDefaults.cardColors(containerColor = TrailMeshColors.CreamWhite)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = (selectedPeer?.displayName ?: "John").take(1).uppercase(),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp,
-                                color = TrailMeshColors.MintSoft
-                            )
+                            // Avatar
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .background(TrailMeshColors.SurfaceDark, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = selectedPeer.displayName.take(1).uppercase(),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 17.sp,
+                                    color = TrailMeshColors.MintSoft
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(12.dp))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Selected Hiker",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF5A7578)
+                                )
+                                Text(
+                                    text = selectedPeer.displayName,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp,
+                                    color = TrailMeshColors.TextDark
+                                )
+                                Text(
+                                    text = if (selectedPeer.isDirectlyConnected) "Direct BLE Link • Active" else "Mesh Relayed Node",
+                                    fontSize = 12.sp,
+                                    color = TrailMeshColors.NatureGreenPrimary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
 
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
 
-                        Column(modifier = Modifier.weight(1f)) {
+                        Button(
+                            onClick = {
+                                selectedPeerId?.let { onNodeSelected(it) }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = TrailMeshColors.NatureGreenPrimary,
+                                contentColor = Color.White
+                            ),
+                            shape = TrailMeshShapes.ButtonPill,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        ) {
                             Text(
-                                text = "Selected Hiker",
-                                fontSize = 11.sp,
-                                color = Color(0xFF5A7578)
-                            )
-                            Text(
-                                text = selectedPeer?.displayName ?: "John",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                                color = TrailMeshColors.TextDark
-                            )
-                            Text(
-                                text = if (selectedPeer?.isDirectlyConnected == true) "Direct BLE Link • Active" else "Reachable • 3 hops",
-                                fontSize = 12.sp,
-                                color = TrailMeshColors.NatureGreenPrimary,
-                                fontWeight = FontWeight.SemiBold
+                                text = "View Route",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Button(
-                        onClick = {
-                            selectedPeerId?.let { onNodeSelected(it) }
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = TrailMeshColors.NatureGreenPrimary,
-                            contentColor = Color.White
-                        ),
-                        shape = TrailMeshShapes.ButtonPill,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
+                }
+            } else if (peers.isEmpty()) {
+                Card(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    shape = TrailMeshShapes.CardMedium,
+                    colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceCard),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "View Route",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
+                        Icon(
+                            imageVector = Icons.Default.Radar,
+                            contentDescription = null,
+                            tint = TrailMeshColors.MintSoft,
+                            modifier = Modifier.size(24.dp)
                         )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "Scanning Mesh Topology",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = TrailMeshColors.TextPrimary
+                            )
+                            Text(
+                                text = "Nearby hikers and relay links will appear on the map as discovered.",
+                                fontSize = 12.sp,
+                                color = TrailMeshColors.TextSecondary
+                            )
+                        }
                     }
                 }
             }

@@ -55,7 +55,7 @@ fun JoinTrekScreen(
     onBackClick: () -> Unit = {},
     onTrekJoined: () -> Unit
 ) {
-    var trekIdInput by remember { mutableStateOf("KM-4821") }
+    var trekIdInput by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     val peers by viewModel.peers.collectAsState()
@@ -165,57 +165,59 @@ fun JoinTrekScreen(
                 }
             }
 
-            // Discovered / Preview Trek Card (Matching Screen 4)
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        trekIdInput = discoveredTrek?.trekId ?: "KM-4821"
-                    },
-                shape = TrailMeshShapes.CardLarge,
-                colors = CardDefaults.cardColors(containerColor = TrailMeshColors.CreamWhite)
-            ) {
-                Row(
+            // Discovered / Preview Trek Card (Shown when a nearby peer advertises a trek)
+            if (discoveredTrek != null && !discoveredTrek.trekId.isNullOrBlank()) {
+                Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .clickable {
+                            trekIdInput = discoveredTrek.trekId ?: ""
+                        },
+                    shape = TrailMeshShapes.CardLarge,
+                    colors = CardDefaults.cardColors(containerColor = TrailMeshColors.CreamWhite)
                 ) {
-                    // Leader avatar
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .size(46.dp)
-                            .background(TrailMeshColors.SurfaceDark, CircleShape),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = (discoveredTrek?.displayName ?: "Ash").take(1).uppercase(),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
-                            color = TrailMeshColors.MintSoft
-                        )
-                    }
+                        // Leader avatar
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .background(TrailMeshColors.SurfaceDark, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = discoveredTrek.displayName.take(1).uppercase(),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                color = TrailMeshColors.MintSoft
+                            )
+                        }
 
-                    Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
 
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (discoveredTrek != null) "${discoveredTrek.displayName}'s Trek" else "Kudremukh Trek",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            color = TrailMeshColors.TextDark
-                        )
-                        Text(
-                            text = "Created by ${discoveredTrek?.displayName ?: "Ash"}",
-                            fontSize = 12.sp,
-                            color = Color(0xFF5A7578)
-                        )
-                        Text(
-                            text = "5 members",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = TrailMeshColors.NatureGreenPrimary
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${discoveredTrek.displayName}'s Trek",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = TrailMeshColors.TextDark
+                            )
+                            Text(
+                                text = "Discovered via ${discoveredTrek.displayName}",
+                                fontSize = 12.sp,
+                                color = Color(0xFF5A7578)
+                            )
+                            Text(
+                                text = "Code: ${discoveredTrek.trekId}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TrailMeshColors.NatureGreenPrimary
+                            )
+                        }
                     }
                 }
             }
@@ -236,7 +238,11 @@ fun JoinTrekScreen(
                     if (trekIdInput.isBlank()) {
                         errorMessage = "Please enter a valid Trek ID."
                     } else {
-                        val trekName = if (discoveredTrek != null) "${discoveredTrek.displayName}'s Trek" else "Kudremukh Trek"
+                        val trekName = if (discoveredTrek != null && discoveredTrek.trekId.equals(trekIdInput.trim(), ignoreCase = true)) {
+                            "${discoveredTrek.displayName}'s Trek"
+                        } else {
+                            "Trek ${trekIdInput.trim()}"
+                        }
                         viewModel.joinTrek(trekIdInput.trim().uppercase(), trekName, null)
                         onTrekJoined()
                     }

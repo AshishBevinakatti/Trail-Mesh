@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -63,14 +64,14 @@ fun TrekDashboardScreen(
     val activeTrekId by viewModel.userPreferences.activeTrekIdFlow.collectAsState()
     val activeTrekName by viewModel.userPreferences.activeTrekNameFlow.collectAsState()
     val peers by viewModel.peers.collectAsState()
-    val trekMembers = peers.filter { it.trekId == activeTrekId || activeTrekId != null }
+    val trekMembers: List<Peer> = if (activeTrekId != null) peers.filter { it.trekId == activeTrekId } else emptyList()
 
     var selectedTab by remember { mutableStateOf(0) } // 0 = Members, 1 = Invites
     var showLeaveDialog by remember { mutableStateOf(false) }
     var showInviteDialog by remember { mutableStateOf(false) }
 
-    val trekTitle = activeTrekName ?: "Kudremukh Trek"
-    val totalCount = trekMembers.size + 1
+    val trekTitle = activeTrekName ?: "No Active Trek"
+    val totalCount = if (activeTrekId != null) (trekMembers.size + 1) else 1
 
     if (showLeaveDialog) {
         AlertDialog(
@@ -121,31 +122,39 @@ fun TrekDashboardScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Share this Group ID with nearby companions:",
-                        fontSize = 13.sp,
-                        color = TrailMeshColors.TextSecondary
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(TrailMeshColors.SurfaceDark, RoundedCornerShape(10.dp))
-                            .padding(14.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    if (activeTrekId != null) {
                         Text(
-                            text = activeTrekId ?: "KM-4821",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TrailMeshColors.MintLight,
-                            letterSpacing = 2.sp
+                            text = "Share this Group ID with nearby companions:",
+                            fontSize = 13.sp,
+                            color = TrailMeshColors.TextSecondary
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(TrailMeshColors.SurfaceDark, RoundedCornerShape(10.dp))
+                                .padding(14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = activeTrekId ?: "",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TrailMeshColors.MintLight,
+                                letterSpacing = 2.sp
+                            )
+                        }
+                        Text(
+                            text = "They should enter this code in their 'Join Trek' screen.",
+                            fontSize = 11.sp,
+                            color = TrailMeshColors.TextMuted
+                        )
+                    } else {
+                        Text(
+                            text = "You are not currently in a trek group. Create a new trek from Home to generate an invite code.",
+                            fontSize = 13.sp,
+                            color = TrailMeshColors.TextSecondary
                         )
                     }
-                    Text(
-                        text = "They should enter this code in their 'Join Trek' screen.",
-                        fontSize = 11.sp,
-                        color = TrailMeshColors.TextMuted
-                    )
                 }
             },
             confirmButton = {
@@ -217,9 +226,9 @@ fun TrekDashboardScreen(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "$totalCount members • Active",
+                        text = if (activeTrekId != null) "$totalCount members • Active" else "Solo Trekker • Offline",
                         fontSize = 13.sp,
-                        color = TrailMeshColors.NatureGreenLight,
+                        color = if (activeTrekId != null) TrailMeshColors.NatureGreenLight else TrailMeshColors.TextMuted,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -273,37 +282,102 @@ fun TrekDashboardScreen(
                 }
             }
 
-            // Members List (Screen 5 design)
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Local Node (Ash (You))
-                item {
-                    MemberCardRow(
-                        name = "$localDisplayName (You)",
-                        roleSubtitle = "Group Owner",
-                        statusText = "Online",
-                        statusColor = TrailMeshColors.StatusOnline,
-                        onClick = {}
-                    )
-                }
-
-                // Other Trek Members from actual peer list
-                items(trekMembers) { member ->
-                    val secondsAgo = (System.currentTimeMillis() - member.lastSeen) / 1000
-                    val (statusLabel, statusColor) = when {
-                        member.isDirectlyConnected -> "Online" to TrailMeshColors.StatusOnline
-                        secondsAgo < 180 -> "Away • ${secondsAgo / 60} min" to TrailMeshColors.StatusAway
-                        else -> "Offline • ${secondsAgo / 60} min" to TrailMeshColors.StatusOffline
+            if (selectedTab == 0) {
+                // Members List (Screen 5 design)
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Local Node (Ash (You))
+                    item {
+                        MemberCardRow(
+                            name = "$localDisplayName (You)",
+                            roleSubtitle = if (activeTrekId != null) "Group Owner" else "Solo Trekker",
+                            statusText = "Online",
+                            statusColor = TrailMeshColors.StatusOnline,
+                            onClick = {}
+                        )
                     }
 
-                    MemberCardRow(
-                        name = member.displayName,
-                        roleSubtitle = if (member.isDirectlyConnected) "Direct link" else "Relayed",
-                        statusText = statusLabel,
-                        statusColor = statusColor,
-                        onClick = { onChatWithPeer(member.peerId) }
+                    if (trekMembers.isEmpty() && activeTrekId != null) {
+                        item {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = TrailMeshShapes.CardMedium,
+                                colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceDark),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = "No other members joined yet",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TrailMeshColors.TextPrimary
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "Share the trek ID using the Invite button below so companions can link to your mesh.",
+                                        fontSize = 12.sp,
+                                        color = TrailMeshColors.TextSecondary,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Other Trek Members from actual peer list
+                    items(trekMembers) { member ->
+                        val secondsAgo = (System.currentTimeMillis() - member.lastSeen) / 1000
+                        val (statusLabel, statusColor) = when {
+                            member.isDirectlyConnected -> "Online" to TrailMeshColors.StatusOnline
+                            secondsAgo < 180L -> "Away • ${secondsAgo / 60} min" to TrailMeshColors.StatusAway
+                            else -> "Offline • ${secondsAgo / 60} min" to TrailMeshColors.StatusOffline
+                        }
+
+                        MemberCardRow(
+                            name = member.displayName,
+                            roleSubtitle = if (member.isDirectlyConnected) "Direct link" else "Relayed",
+                            statusText = statusLabel,
+                            statusColor = statusColor,
+                            onClick = { onChatWithPeer(member.peerId) }
+                        )
+                    }
+                }
+            } else {
+                // Invites Tab
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(TrailMeshColors.SurfaceCard, TrailMeshShapes.CardLarge)
+                        .border(1.dp, TrailMeshColors.BorderSubtle, TrailMeshShapes.CardLarge)
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.QrCodeScanner,
+                        contentDescription = null,
+                        tint = TrailMeshColors.MintSoft,
+                        modifier = Modifier.size(54.dp)
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = if (activeTrekId != null) "Group Invite Code" else "No Active Trek Group",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = TrailMeshColors.TextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (activeTrekId != null) activeTrekId ?: "" else "Create a trek to generate an invite code for companions.",
+                        fontSize = if (activeTrekId != null) 22.sp else 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TrailMeshColors.MintLight,
+                        letterSpacing = 2.sp
                     )
                 }
             }

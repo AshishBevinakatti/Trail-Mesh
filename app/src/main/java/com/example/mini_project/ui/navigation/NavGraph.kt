@@ -228,6 +228,7 @@ fun AppNavGraph(
         // Notifications Center
         composable(Screen.Notifications.route) {
             NotificationsScreen(
+                viewModel = viewModel,
                 onBackClick = { navController.popBackStack() }
             )
         }

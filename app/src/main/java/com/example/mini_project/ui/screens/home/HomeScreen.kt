@@ -90,9 +90,9 @@ fun HomeScreen(
         viewModel.refreshPermissions()
     }
 
-    val trekNameDisplay = activeTrekName ?: "Kudremukh Trek"
+    val trekNameDisplay = activeTrekName ?: "No Active Trek"
     val isGroupActive = activeTrekId != null
-    val trekMembers = peers.filter { it.trekId == activeTrekId || activeTrekId != null }
+    val trekMembers = if (isGroupActive) peers.filter { it.trekId == activeTrekId } else emptyList()
     val memberCount = if (isGroupActive) trekMembers.size + 1 else 1
 
     LazyColumn(
@@ -166,7 +166,7 @@ fun HomeScreen(
             MainTrekHeroCard(
                 trekName = trekNameDisplay,
                 memberCount = memberCount,
-                statusText = if (isGroupActive) "Active" else "Offline Ready",
+                statusText = if (isGroupActive) "Active Trek" else "Solo Trekker",
                 onClick = onOpenTrekDashboard
             )
         }

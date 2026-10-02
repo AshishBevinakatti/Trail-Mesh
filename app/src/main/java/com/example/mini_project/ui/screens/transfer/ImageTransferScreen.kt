@@ -47,7 +47,7 @@ fun ImageTransferScreen(
 ) {
     val peers by viewModel.peers.collectAsState()
     val targetPeer = peers.find { it.peerId == peerId }
-    val peerName = targetPeer?.displayName ?: "Neha"
+    val peerName = targetPeer?.displayName ?: if (peerId.isNotBlank()) "Companion (${peerId.take(4)})" else "All Companions"
 
     Column(
         modifier = Modifier

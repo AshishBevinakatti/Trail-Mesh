@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -32,17 +33,31 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import com.example.mini_project.domain.model.Message
+import com.example.mini_project.domain.model.MessageStatus
+import com.example.mini_project.domain.model.MessageType
 import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.components.TrailMeshTopBar
 import com.example.mini_project.ui.theme.TrailMeshColors
 import com.example.mini_project.ui.theme.TrailMeshShapes
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun MessageDetailsScreen(
     viewModel: MainViewModel,
-    messageId: String = "#8f3a2c1e",
+    messageId: String = "",
     onBackClick: () -> Unit = {}
 ) {
+    val messages by viewModel.messages.collectAsState()
+    val peers by viewModel.peers.collectAsState()
+    val message = messages.find { it.messageId == messageId } ?: messages.lastOrNull()
+    val timeFormat = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -66,113 +81,202 @@ fun MessageDetailsScreen(
                 shape = TrailMeshShapes.CardLarge,
                 colors = CardDefaults.cardColors(containerColor = TrailMeshColors.CreamWhite)
             ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    // Header with green check circle
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .background(TrailMeshColors.MintSoft, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = null,
-                                tint = TrailMeshColors.NatureGreenPrimary,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(14.dp))
-
-                        Column {
-                            Text(
-                                text = "Camp location",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp,
-                                color = TrailMeshColors.TextDark
-                            )
-                            Text(
-                                text = "To: Neha",
-                                fontSize = 12.sp,
-                                color = Color(0xFF5A7578)
-                            )
-                            Text(
-                                text = "ID: $messageId",
-                                fontSize = 11.sp,
-                                color = Color(0xFF708887)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    // Step 1: Queued (Amber / red warning)
-                    DiagnosticStepItem(
-                        title = "Queued",
-                        timestamp = "8:10 AM",
-                        subtitle = "No route available",
-                        subtitleColor = TrailMeshColors.EmergencyRed,
-                        dotColor = TrailMeshColors.SunriseWarm,
-                        isLast = false
-                    )
-
-                    // Step 2: Forwarded to Rahul (Blue)
-                    DiagnosticStepItem(
-                        title = "Forwarded to Rahul",
-                        timestamp = "8:15 AM",
-                        subtitle = "Hop 1 ACK received",
-                        subtitleColor = TrailMeshColors.NatureGreenPrimary,
-                        dotColor = TrailMeshColors.MountainBlueLight,
-                        isLast = false
-                    )
-
-                    // Step 3: Forwarded to Sam (Green check)
-                    DiagnosticStepItem(
-                        title = "Forwarded to Sam",
-                        timestamp = "8:18 AM",
-                        subtitle = "Hop 2 ACK received",
-                        subtitleColor = TrailMeshColors.NatureGreenPrimary,
-                        dotColor = TrailMeshColors.NatureGreenLight,
-                        isLast = false
-                    )
-
-                    // Step 4: Delivered to Neha (Green check)
-                    DiagnosticStepItem(
-                        title = "Delivered to Neha",
-                        timestamp = "8:21 AM",
-                        subtitle = "End-to-End Delivery Confirmed",
-                        subtitleColor = TrailMeshColors.NatureGreenPrimary,
-                        dotColor = TrailMeshColors.NatureGreenPrimary,
-                        isLast = true
-                    )
-
-                    Spacer(modifier = Modifier.height(18.dp))
-
-                    // Action Button: Retry Delivery (Screen 12 design)
-                    Button(
-                        onClick = { /* Refresh or resend packet */ },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = TrailMeshColors.CreamPrimary,
-                            contentColor = TrailMeshColors.TextDark
-                        ),
-                        shape = TrailMeshShapes.ButtonPill,
+                if (message == null) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = null,
-                            tint = TrailMeshColors.TextDark,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Retry Delivery",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
+                            text = "No Message Selected",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            color = TrailMeshColors.TextDark
                         )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "No message history found in local mesh database.",
+                            fontSize = 12.sp,
+                            color = Color(0xFF5A7578),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                    }
+                } else {
+                    val targetPeer = peers.find { it.peerId == message.destinationId }
+                    val destinationLabel = if (message.isBroadcast) "To: All Companions (Broadcast)" else "To: ${targetPeer?.displayName ?: message.destinationId.take(8)}"
+                    val messageTitle = when (message.type) {
+                        MessageType.SOS -> "Emergency Distress Flare"
+                        MessageType.IMAGE_START, MessageType.IMAGE_CHUNK, MessageType.IMAGE_END -> "Image Attachment"
+                        else -> if (message.payload.length > 25) "${message.payload.take(25)}..." else message.payload.ifBlank { "Text Message" }
+                    }
+                    val formattedTime = timeFormat.format(Date(message.createdAt))
+
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        // Header with status circle
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .background(
+                                        if (message.status == MessageStatus.DELIVERED) TrailMeshColors.MintSoft
+                                        else if (message.status == MessageStatus.FAILED) TrailMeshColors.EmergencyBg
+                                        else TrailMeshColors.SunriseWarm.copy(alpha = 0.2f),
+                                        CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (message.status == MessageStatus.DELIVERED) Icons.Default.Check
+                                    else if (message.status == MessageStatus.FAILED) Icons.Default.Warning
+                                    else Icons.Default.Refresh,
+                                    contentDescription = null,
+                                    tint = if (message.status == MessageStatus.DELIVERED) TrailMeshColors.NatureGreenPrimary
+                                    else if (message.status == MessageStatus.FAILED) TrailMeshColors.EmergencyRed
+                                    else TrailMeshColors.SunriseAmber,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(14.dp))
+
+                            Column {
+                                Text(
+                                    text = messageTitle,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 17.sp,
+                                    color = TrailMeshColors.TextDark
+                                )
+                                Text(
+                                    text = destinationLabel,
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF5A7578)
+                                )
+                                Text(
+                                    text = "ID: ${message.messageId.take(12)}",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF708887)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(20.dp))
+
+                        // Step 1: Queued
+                        DiagnosticStepItem(
+                            title = "Created & Queued",
+                            timestamp = formattedTime,
+                            subtitle = "Packet buffered in local mesh outbound queue",
+                            subtitleColor = TrailMeshColors.NatureGreenPrimary,
+                            dotColor = TrailMeshColors.NatureGreenLight,
+                            isLast = false
+                        )
+
+                        // Step 2: Radio Dispatch
+                        DiagnosticStepItem(
+                            title = "BLE Radio Dispatch",
+                            timestamp = formattedTime,
+                            subtitle = if (message.status != MessageStatus.QUEUED) "Transmitted over BLE GATT/L2CAP link" else "Awaiting next transmission window",
+                            subtitleColor = if (message.status != MessageStatus.QUEUED) TrailMeshColors.NatureGreenPrimary else TrailMeshColors.SunriseWarm,
+                            dotColor = if (message.status != MessageStatus.QUEUED) TrailMeshColors.MountainBlueLight else TrailMeshColors.SunriseWarm,
+                            isLast = false
+                        )
+
+                        // Step 3: Mesh Routing & Hops
+                        if (message.hopCount > 0) {
+                            DiagnosticStepItem(
+                                title = "Mesh Relays",
+                                timestamp = formattedTime,
+                                subtitle = "Forwarded through ${message.hopCount} mesh relay hop(s)",
+                                subtitleColor = TrailMeshColors.NatureGreenPrimary,
+                                dotColor = TrailMeshColors.NatureGreenLight,
+                                isLast = false
+                            )
+                        } else {
+                            DiagnosticStepItem(
+                                title = "Direct Transmission",
+                                timestamp = formattedTime,
+                                subtitle = "Single hop direct transmission to destination",
+                                subtitleColor = TrailMeshColors.NatureGreenPrimary,
+                                dotColor = TrailMeshColors.MountainBlueLight,
+                                isLast = false
+                            )
+                        }
+
+                        // Step 4: Final Status
+                        when (message.status) {
+                            MessageStatus.DELIVERED -> {
+                                DiagnosticStepItem(
+                                    title = "Delivered",
+                                    timestamp = formattedTime,
+                                    subtitle = "End-to-End Delivery Confirmed by Destination",
+                                    subtitleColor = TrailMeshColors.NatureGreenPrimary,
+                                    dotColor = TrailMeshColors.NatureGreenPrimary,
+                                    isLast = true
+                                )
+                            }
+                            MessageStatus.FAILED -> {
+                                DiagnosticStepItem(
+                                    title = "Delivery Failed",
+                                    timestamp = formattedTime,
+                                    subtitle = "Max retries (${Message.MAX_RETRIES}) reached without ACK",
+                                    subtitleColor = TrailMeshColors.EmergencyRed,
+                                    dotColor = TrailMeshColors.EmergencyRed,
+                                    isLast = true
+                                )
+                            }
+                            MessageStatus.RETRYING -> {
+                                DiagnosticStepItem(
+                                    title = "Retrying Transmission",
+                                    timestamp = formattedTime,
+                                    subtitle = "Retry attempt ${message.retryCount} of ${Message.MAX_RETRIES}",
+                                    subtitleColor = TrailMeshColors.SunriseWarm,
+                                    dotColor = TrailMeshColors.SunriseWarm,
+                                    isLast = true
+                                )
+                            }
+                            else -> {
+                                DiagnosticStepItem(
+                                    title = "In Transit",
+                                    timestamp = formattedTime,
+                                    subtitle = "Propagating through mesh network...",
+                                    subtitleColor = TrailMeshColors.SunriseWarm,
+                                    dotColor = TrailMeshColors.SunriseWarm,
+                                    isLast = true
+                                )
+                            }
+                        }
+
+                        if (message.status == MessageStatus.FAILED) {
+                            Spacer(modifier = Modifier.height(18.dp))
+
+                            Button(
+                                onClick = {
+                                    viewModel.sendTextMessage(message.destinationId, message.payload)
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = TrailMeshColors.CreamPrimary,
+                                    contentColor = TrailMeshColors.TextDark
+                                ),
+                                shape = TrailMeshShapes.ButtonPill,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = null,
+                                    tint = TrailMeshColors.TextDark,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Retry Delivery",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                 }
             }

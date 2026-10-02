@@ -56,6 +56,7 @@ fun RouteToFriendScreen(
 ) {
     val localNodeId by viewModel.userPreferences.nodeIdFlow.collectAsState()
     val localDisplayName by viewModel.userPreferences.displayNameFlow.collectAsState()
+    val activeTrekName by viewModel.userPreferences.activeTrekNameFlow.collectAsState()
     val peers by viewModel.peers.collectAsState()
     val routes by viewModel.routes.collectAsState()
 
@@ -73,8 +74,8 @@ fun RouteToFriendScreen(
         }
     }
 
-    val hopCount = activeRoute?.hopCount ?: if (selectedPeer?.isDirectlyConnected == true) 1 else 3
-    val targetName = selectedPeer?.displayName ?: "John"
+    val hopCount = activeRoute?.hopCount ?: if (selectedPeer?.isDirectlyConnected == true) 1 else 0
+    val targetName = selectedPeer?.displayName ?: "Companion"
 
     Column(
         modifier = Modifier
@@ -83,7 +84,7 @@ fun RouteToFriendScreen(
     ) {
         // Top App Bar
         TrailMeshTopBar(
-            title = "Route to $targetName",
+            title = if (selectedPeer != null) "Route to $targetName" else "Mesh Routing Path",
             onBackClick = onBackClick
         )
 
@@ -109,46 +110,95 @@ fun RouteToFriendScreen(
                 colors = CardDefaults.cardColors(containerColor = TrailMeshColors.CreamWhite)
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
-                    Text(
-                        text = if (activeRoute != null || selectedPeer != null) "Reachable via $hopCount hops" else "Searching for Route...",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp,
-                        color = TrailMeshColors.TextDark
-                    )
+                    if (selectedPeer == null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "No Companion Selected",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = TrailMeshColors.TextDark
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Select a companion from Nearby Hikers or Map to inspect their mesh routing path.",
+                                fontSize = 12.sp,
+                                color = Color(0xFF5A7578),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = if (activeRoute != null) "Reachable via $hopCount hop${if (hopCount > 1) "s" else ""}" else if (selectedPeer.isDirectlyConnected) "Direct BLE Link Active" else "Discovering Multi-hop Route...",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            color = TrailMeshColors.TextDark
+                        )
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                        Spacer(modifier = Modifier.height(18.dp))
 
-                    // Step 1: You (Origin) - Blue Node
-                    TimelineNodeItem(
-                        name = "You",
-                        subtitle = "Kudremukh Trek",
-                        dotColor = TrailMeshColors.MountainBlueLight,
-                        isLast = false
-                    )
+                        if (activeRoute != null && activeRoute.path.isNotEmpty()) {
+                            activeRoute.path.forEachIndexed { index, nodeId ->
+                                val isFirst = index == 0
+                                val isLast = index == activeRoute.path.size - 1
 
-                    // Step 2: Intermediate Relay (Rahul) - Green Node
-                    TimelineNodeItem(
-                        name = "Rahul",
-                        subtitle = "1 hop • 12 m",
-                        dotColor = TrailMeshColors.NatureGreenLight,
-                        isLast = false
-                    )
+                                val nodeName = when {
+                                    nodeId == localNodeId -> "$localDisplayName (You)"
+                                    nodeId == selectedPeer.peerId -> targetName
+                                    else -> peers.find { it.peerId == nodeId }?.displayName ?: "Relay (${nodeId.take(4)})"
+                                }
 
-                    // Step 3: Intermediate Relay (Sam) - Green Node
-                    TimelineNodeItem(
-                        name = "Sam",
-                        subtitle = "2 hops • 28 m",
-                        dotColor = TrailMeshColors.NatureGreenLight,
-                        isLast = false
-                    )
+                                val nodeSubtitle = when {
+                                    isFirst -> activeTrekName ?: "Local Origin"
+                                    isLast -> "$hopCount hop${if (hopCount > 1) "s" else ""} • ${selectedPeer.proximity.name.lowercase().replaceFirstChar { it.uppercase() }}"
+                                    else -> "$index hop${if (index > 1) "s" else ""} • Relay"
+                                }
 
-                    // Step 4: Destination Companion (John) - Avatar Node
-                    TimelineNodeItem(
-                        name = targetName,
-                        subtitle = "$hopCount hops • 52 m",
-                        dotColor = TrailMeshColors.SunriseAmber,
-                        isLast = true
-                    )
+                                val dotColor = when {
+                                    isFirst -> TrailMeshColors.MountainBlueLight
+                                    isLast -> TrailMeshColors.SunriseAmber
+                                    else -> TrailMeshColors.NatureGreenLight
+                                }
+
+                                TimelineNodeItem(
+                                    name = nodeName,
+                                    subtitle = nodeSubtitle,
+                                    dotColor = dotColor,
+                                    isLast = isLast
+                                )
+                            }
+                        } else if (selectedPeer.isDirectlyConnected) {
+                            TimelineNodeItem(
+                                name = "$localDisplayName (You)",
+                                subtitle = activeTrekName ?: "Local Origin",
+                                dotColor = TrailMeshColors.MountainBlueLight,
+                                isLast = false
+                            )
+                            TimelineNodeItem(
+                                name = targetName,
+                                subtitle = "1 hop • Direct BLE connection",
+                                dotColor = TrailMeshColors.NatureGreenLight,
+                                isLast = true
+                            )
+                        } else {
+                            TimelineNodeItem(
+                                name = "$localDisplayName (You)",
+                                subtitle = activeTrekName ?: "Local Origin",
+                                dotColor = TrailMeshColors.MountainBlueLight,
+                                isLast = false
+                            )
+                            TimelineNodeItem(
+                                name = targetName,
+                                subtitle = "Broadcasting discovery packets...",
+                                dotColor = TrailMeshColors.SunriseAmber,
+                                isLast = true
+                            )
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(18.dp))
 
