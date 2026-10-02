@@ -1,0 +1,186 @@
+package com.example.mini_project.ui.screens.transfer
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.mini_project.ui.MainViewModel
+import com.example.mini_project.ui.components.MountainBanner
+import com.example.mini_project.ui.components.TrailMeshTopBar
+import com.example.mini_project.ui.theme.TrailMeshColors
+import com.example.mini_project.ui.theme.TrailMeshShapes
+
+@Composable
+fun ImageTransferScreen(
+    viewModel: MainViewModel,
+    peerId: String = "",
+    onBackClick: () -> Unit = {}
+) {
+    val peers by viewModel.peers.collectAsState()
+    val targetPeer = peers.find { it.peerId == peerId }
+    val peerName = targetPeer?.displayName ?: "Neha"
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(TrailMeshColors.BackgroundPrimary)
+    ) {
+        // Top App Bar
+        TrailMeshTopBar(
+            title = "Send Image",
+            subtitle = "To: $peerName",
+            onBackClick = onBackClick
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Scenic Photo Preview Card (Screen 9 design)
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(210.dp),
+                shape = TrailMeshShapes.CardLarge,
+                colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceCard),
+                border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+            ) {
+                MountainBanner(height = 210.dp, sunsetStyle = true)
+            }
+
+            // Transfer Status Card (Dark teal card with progress)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = TrailMeshShapes.CardLarge,
+                colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceCard),
+                border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .background(TrailMeshColors.MountainBlue.copy(alpha = 0.2f), shape = CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Sync,
+                                contentDescription = "Compressing",
+                                tint = TrailMeshColors.MountainBlueLight,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        Column {
+                            Text(
+                                text = "Compressing image...",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = TrailMeshColors.TextPrimary
+                            )
+                            Text(
+                                text = "Optimizing for BLE packet MTU",
+                                fontSize = 11.sp,
+                                color = TrailMeshColors.TextSecondary
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Text(
+                        text = "Original: 3.2 MB",
+                        fontSize = 13.sp,
+                        color = TrailMeshColors.TextSecondary
+                    )
+                    Text(
+                        text = "Compressed: 612 KB",
+                        fontSize = 13.sp,
+                        color = TrailMeshColors.TextSecondary
+                    )
+                    Text(
+                        text = "Splitting into 8 chunks",
+                        fontSize = 13.sp,
+                        color = TrailMeshColors.TextSecondary
+                    )
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Text(
+                        text = "4/8 chunks sent (50%)",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TrailMeshColors.MintLight
+                    )
+
+                    LinearProgressIndicator(
+                        progress = { 0.5f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp),
+                        color = TrailMeshColors.NatureGreenLight,
+                        trackColor = TrailMeshColors.SurfaceDark
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            // Cancel Button (Screen 9 design)
+            Button(
+                onClick = onBackClick,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = TrailMeshColors.SurfaceDark,
+                    contentColor = TrailMeshColors.TextPrimary
+                ),
+                shape = TrailMeshShapes.ButtonPill,
+                border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+            ) {
+                Text(
+                    text = "Cancel",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}

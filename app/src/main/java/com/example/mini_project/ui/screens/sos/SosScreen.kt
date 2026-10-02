@@ -1,5 +1,6 @@
 package com.example.mini_project.ui.screens.sos
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,7 +20,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Emergency
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -27,7 +29,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -40,34 +41,36 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mini_project.domain.model.Message
 import com.example.mini_project.ui.MainViewModel
-import com.example.mini_project.ui.components.MessageStatusBadge
-import com.example.mini_project.ui.theme.FlareRed
-import com.example.mini_project.ui.theme.FlareRedDark
-import com.example.mini_project.ui.theme.FlareRedSoft
-import com.example.mini_project.ui.theme.MountainBorder
-import com.example.mini_project.ui.theme.SlateGranite
-import com.example.mini_project.ui.theme.SlateGraniteMuted
-import com.example.mini_project.ui.theme.TrailAmber
+import com.example.mini_project.ui.components.TrailMeshTopBar
+import com.example.mini_project.ui.theme.TrailMeshColors
+import com.example.mini_project.ui.theme.TrailMeshShapes
 
 @Composable
-fun SosScreen(viewModel: MainViewModel) {
+fun SosScreen(
+    viewModel: MainViewModel,
+    onBackClick: () -> Unit = {}
+) {
     val activeSosList by viewModel.activeSosList.collectAsState()
-    var selectedPreset by remember { mutableStateOf("🚨 Medical Injury: Hiker Needs Assistance") }
     var customAlertText by remember { mutableStateOf("") }
     var showConfirmDialog by remember { mutableStateOf(false) }
+    var showDetailsSheet by remember { mutableStateOf(false) }
+    var selectedPreset by remember { mutableStateOf("Medical Injury: Need Assistance") }
 
     val presets = listOf(
-        "🚨 Medical Injury: Hiker Needs Assistance",
-        "🧭 Lost / Off-Trail: Cannot find route",
-        "❄️ Severe Weather: Urgent shelter needed",
-        "🧗 Gear Failure / Hiker Immobilized"
+        "Medical Injury: Need Assistance",
+        "Lost / Off-Trail: Cannot find route",
+        "Severe Weather: Need urgent shelter",
+        "Equipment Failure / Immobilized"
     )
 
     if (showConfirmDialog) {
@@ -77,14 +80,14 @@ fun SosScreen(viewModel: MainViewModel) {
                 Text(
                     text = "Broadcast Emergency SOS?",
                     fontWeight = FontWeight.Bold,
-                    color = FlareRed
+                    color = TrailMeshColors.EmergencyRed
                 )
             },
             text = {
                 Text(
-                    text = "This will transmit a high-priority distress beacon across all nearby phones and multi-hop relays in your mesh. It overrides normal data traffic.",
+                    text = "This will transmit a high-priority distress flare to all reachable trek members and intermediate relays. Normal traffic will be preempted.",
                     fontSize = 13.sp,
-                    color = SlateGranite
+                    color = TrailMeshColors.TextPrimary
                 )
             },
             confirmButton = {
@@ -94,15 +97,14 @@ fun SosScreen(viewModel: MainViewModel) {
                         viewModel.triggerSos(alert)
                         showConfirmDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = FlareRed),
-                    shape = RoundedCornerShape(10.dp)
+                    colors = ButtonDefaults.buttonColors(containerColor = TrailMeshColors.EmergencyRed)
                 ) {
-                    Text("BROADCAST SOS FLARE", fontWeight = FontWeight.Bold)
+                    Text("BROADCAST SOS")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showConfirmDialog = false }) {
-                    Text("Cancel", color = SlateGraniteMuted)
+                    Text("Cancel", color = TrailMeshColors.TextSecondary)
                 }
             }
         )
@@ -111,189 +113,251 @@ fun SosScreen(viewModel: MainViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .background(TrailMeshColors.BackgroundPrimary)
     ) {
-        // Red Emergency Beacon Header
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = FlareRedSoft)
+        // Top App Bar
+        TrailMeshTopBar(
+            title = "Emergency SOS",
+            onBackClick = onBackClick
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Column(
+            // Glowing Red Beacon Canvas (Screen 10 design)
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .height(180.dp),
+                contentAlignment = Alignment.Center
             ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val center = Offset(size.width / 2f, size.height / 2f)
+
+                    // Outer glowing gradient
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                TrailMeshColors.EmergencyRed.copy(alpha = 0.45f),
+                                TrailMeshColors.EmergencyRed.copy(alpha = 0.15f),
+                                Color.Transparent
+                            ),
+                            center = center,
+                            radius = size.width * 0.40f
+                        ),
+                        radius = size.width * 0.40f,
+                        center = center
+                    )
+
+                    // Concentric transmission arcs
+                    for (i in 1..3) {
+                        drawCircle(
+                            color = TrailMeshColors.EmergencyRed.copy(alpha = 0.35f / i),
+                            radius = 48.dp.toPx() + (i * 22.dp.toPx()),
+                            center = center,
+                            style = Stroke(width = 2.dp.toPx())
+                        )
+                    }
+                }
+
+                // Center Beacon Circle
                 Box(
                     modifier = Modifier
-                        .size(56.dp)
-                        .background(FlareRed, shape = CircleShape),
+                        .size(80.dp)
+                        .background(TrailMeshColors.EmergencyRed, CircleShape)
+                        .border(3.dp, Color.White, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Emergency,
-                        contentDescription = "Distress",
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = "Distress Beacon",
                         tint = Color.White,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(42.dp)
                     )
                 }
+            }
 
-                Spacer(modifier = Modifier.height(10.dp))
+            // Headline & Description (Screen 10 design)
+            Text(
+                text = "Emergency SOS",
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = TrailMeshColors.TextPrimary
+            )
 
-                Text(
-                    text = "EMERGENCY TRAIL FLARE",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp,
-                    color = FlareRedDark
+            Text(
+                text = "Send a high-priority distress\nflare to all trek members.",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = TrailMeshColors.TextSecondary,
+                textAlign = TextAlign.Center,
+                lineHeight = 20.sp
+            )
+
+            // Giant Send SOS Button (Screen 10 design)
+            Button(
+                onClick = { showConfirmDialog = true },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = TrailMeshColors.EmergencyRed,
+                    contentColor = Color.White
+                ),
+                shape = TrailMeshShapes.ButtonPill,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp)
                 )
-
-                Spacer(modifier = Modifier.height(3.dp))
-
+                Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = "Dispatches maximum-priority distress beacons over offline BLE mesh to all reachable companion nodes.",
-                    fontSize = 12.sp,
-                    textAlign = TextAlign.Center,
-                    color = FlareRedDark.copy(alpha = 0.85f),
-                    lineHeight = 16.sp
+                    text = "Send SOS",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
                 )
             }
-        }
 
-        // Preset Distress Options
-        Text(
-            text = "Select Emergency Scenario",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = SlateGranite
-        )
-
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            presets.forEach { preset ->
-                val isSelected = selectedPreset == preset && customAlertText.isBlank()
-                Card(
+            // Location Card (Screen 10 design)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = TrailMeshShapes.CardLarge,
+                colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceCard),
+                border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+            ) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable {
-                            selectedPreset = preset
-                            customAlertText = ""
-                        }
-                        .then(
-                            if (isSelected) Modifier.border(1.5.dp, FlareRed, RoundedCornerShape(12.dp))
-                            else Modifier.border(1.dp, MountainBorder, RoundedCornerShape(12.dp))
-                        ),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isSelected) FlareRedSoft else MaterialTheme.colorScheme.surface
-                    ),
-                    shape = RoundedCornerShape(12.dp)
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .size(38.dp)
+                            .background(TrailMeshColors.MintSoft, CircleShape),
+                        contentAlignment = Alignment.Center
                     ) {
+                        Icon(
+                            imageVector = Icons.Default.LocationOn,
+                            contentDescription = null,
+                            tint = TrailMeshColors.NatureGreenPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    Column {
                         Text(
-                            text = preset,
-                            fontSize = 14.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isSelected) FlareRedDark else SlateGranite
+                            text = "Your Location (Approx.)",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TrailMeshColors.TextPrimary
+                        )
+                        Text(
+                            text = "Sharing with group members",
+                            fontSize = 11.sp,
+                            color = TrailMeshColors.TextSecondary
+                        )
+                        Text(
+                            text = "13.5321° N, 75.1023° E",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TrailMeshColors.MintLight
                         )
                     }
                 }
             }
-        }
 
-        OutlinedTextField(
-            value = customAlertText,
-            onValueChange = { customAlertText = it },
-            label = { Text("Or Type Specific Trail Emergency Details") },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = FlareRed,
-                unfocusedBorderColor = MountainBorder
-            ),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = false,
-            maxLines = 2
-        )
-
-        Button(
-            onClick = { showConfirmDialog = true },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = FlareRed),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            Icon(Icons.Default.Warning, contentDescription = null, tint = Color.White)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("BROADCAST HIGH PRIORITY SOS", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-        }
-
-        if (activeSosList.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Active Distress Beacons on Trail (${activeSosList.size})",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = FlareRedDark
-            )
-
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(activeSosList) { sosMsg ->
-                    SosMessageCard(message = sosMsg)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SosMessageCard(message: Message) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, FlareRed.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = FlareRedSoft)
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // Add Details (Optional) Card
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showDetailsSheet = !showDetailsSheet },
+                shape = TrailMeshShapes.CardLarge,
+                colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceDark),
+                border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .background(FlareRed, shape = CircleShape)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "FROM: ${message.senderName.ifBlank { message.senderId }}",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = FlareRedDark
-                    )
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = null,
+                            tint = TrailMeshColors.TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Add Details (Optional)",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TrailMeshColors.TextPrimary
+                        )
+                    }
+
+                    if (showDetailsSheet) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = customAlertText,
+                            onValueChange = { customAlertText = it },
+                            placeholder = { Text("e.g. Sprained ankle near stream", color = TrailMeshColors.TextMuted) },
+                            singleLine = false,
+                            maxLines = 2,
+                            shape = TrailMeshShapes.CardSmall,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = TrailMeshColors.EmergencyRed,
+                                unfocusedBorderColor = TrailMeshColors.BorderSubtle,
+                                focusedTextColor = TrailMeshColors.TextPrimary,
+                                unfocusedTextColor = TrailMeshColors.TextPrimary,
+                                focusedContainerColor = TrailMeshColors.SurfaceCard,
+                                unfocusedContainerColor = TrailMeshColors.SurfaceCard
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
-                MessageStatusBadge(status = message.status)
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = message.payload,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = SlateGranite
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Hops: ${message.hopCount} • Priority: HIGH (SOS)",
-                fontSize = 11.sp,
-                color = FlareRedDark.copy(alpha = 0.8f)
-            )
+
+            // Active SOS List (if any)
+            if (activeSosList.isNotEmpty()) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(activeSosList) { sosMsg ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = TrailMeshShapes.CardMedium,
+                            colors = CardDefaults.cardColors(containerColor = TrailMeshColors.EmergencyBg),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.EmergencyRed)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = "SOS FROM: ${sosMsg.senderName.ifBlank { sosMsg.senderId }}",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = TrailMeshColors.EmergencyRedBright
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = sosMsg.payload,
+                                    fontSize = 13.sp,
+                                    color = TrailMeshColors.TextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

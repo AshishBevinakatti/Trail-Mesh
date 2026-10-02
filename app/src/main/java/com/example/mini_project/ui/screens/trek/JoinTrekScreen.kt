@@ -1,7 +1,10 @@
 package com.example.mini_project.ui.screens.trek
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,18 +12,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.GroupAdd
-import androidx.compose.material.icons.filled.NearMe
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.QrCode
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -30,146 +39,231 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mini_project.ui.MainViewModel
+import com.example.mini_project.ui.components.MountainBanner
+import com.example.mini_project.ui.components.TrailMeshTopBar
+import com.example.mini_project.ui.theme.TrailMeshColors
+import com.example.mini_project.ui.theme.TrailMeshShapes
 
 @Composable
 fun JoinTrekScreen(
     viewModel: MainViewModel,
+    onBackClick: () -> Unit = {},
     onTrekJoined: () -> Unit
 ) {
-    var manualTrekId by remember { mutableStateOf("") }
-    var trekName by remember { mutableStateOf("") }
-    var passkey by remember { mutableStateOf("") }
+    var trekIdInput by remember { mutableStateOf("KM-4821") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     val peers by viewModel.peers.collectAsState()
-    val discoveredTreks = peers.mapNotNull { peer ->
-        peer.trekId?.let { id -> id to (peer.displayName + "'s Trek") }
-    }.distinctBy { it.first }
+    val discoveredTrek = peers.firstOrNull { it.trekId != null }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .background(TrailMeshColors.BackgroundPrimary)
     ) {
-        Text(
-            text = "Join a Trek Network",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold
+        // Top App Bar
+        TrailMeshTopBar(
+            title = "Join a Trek",
+            onBackClick = onBackClick
         )
 
-        Text(
-            text = "Connect to an existing trek network. Enter the Trek ID shared by your trek leader, or tap a discovered nearby trek.",
-            fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Scenic Mountain Illustration Header
+            Card(
+                shape = TrailMeshShapes.CardLarge,
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                MountainBanner(height = 130.dp, sunsetStyle = false)
+            }
 
-        if (discoveredTreks.isNotEmpty()) {
-            Text(
-                text = "Nearby Discovered Treks",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
+            // Input Section: Enter Trek ID
+            Column {
+                Text(
+                    text = "Enter a Trek ID or scan QR",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TrailMeshColors.TextSecondary
+                )
+                Spacer(modifier = Modifier.height(6.dp))
 
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(discoveredTreks) { (id, name) ->
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                manualTrekId = id
-                                trekName = name
-                            },
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.NearMe, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(text = name, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                Text(text = "ID: $id", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSecondaryContainer)
-                            }
-                            Text(text = "Select", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                OutlinedTextField(
+                    value = trekIdInput,
+                    onValueChange = {
+                        trekIdInput = it
+                        errorMessage = null
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = { /* Simulated QR trigger */ }) {
+                            Icon(
+                                imageVector = Icons.Default.QrCode,
+                                contentDescription = "Scan QR",
+                                tint = TrailMeshColors.MintLight
+                            )
                         }
+                    },
+                    singleLine = true,
+                    shape = TrailMeshShapes.CardMedium,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = TrailMeshColors.NatureGreenLight,
+                        unfocusedBorderColor = TrailMeshColors.BorderSubtle,
+                        focusedTextColor = TrailMeshColors.TextPrimary,
+                        unfocusedTextColor = TrailMeshColors.TextPrimary,
+                        focusedContainerColor = TrailMeshColors.SurfaceCard,
+                        unfocusedContainerColor = TrailMeshColors.SurfaceCard
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // Scan QR Code Box Area
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Or scan QR code",
+                    fontSize = 12.sp,
+                    color = TrailMeshColors.TextMuted
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Box(
+                    modifier = Modifier
+                        .size(110.dp)
+                        .background(TrailMeshColors.SurfaceDark, shape = TrailMeshShapes.CardMedium)
+                        .border(1.5.dp, TrailMeshColors.BorderSubtle, shape = TrailMeshShapes.CardMedium)
+                        .clickable { /* Tap to scan action */ },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Default.QrCodeScanner,
+                            contentDescription = "QR Scanner",
+                            tint = TrailMeshColors.NatureGreenLight,
+                            modifier = Modifier.size(38.dp)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Tap to scan",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = TrailMeshColors.TextSecondary
+                        )
                     }
                 }
             }
-        }
 
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                OutlinedTextField(
-                    value = manualTrekId,
-                    onValueChange = {
-                        manualTrekId = it
-                        errorMessage = null
+            // Discovered / Preview Trek Card (Matching Screen 4)
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        trekIdInput = discoveredTrek?.trekId ?: "KM-4821"
                     },
-                    label = { Text("Trek ID (e.g. TRK-ABC123)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    isError = errorMessage != null
-                )
+                shape = TrailMeshShapes.CardLarge,
+                colors = CardDefaults.cardColors(containerColor = TrailMeshColors.CreamWhite)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Leader avatar
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .background(TrailMeshColors.SurfaceDark, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = (discoveredTrek?.displayName ?: "Ash").take(1).uppercase(),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = TrailMeshColors.MintSoft
+                        )
+                    }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.width(12.dp))
 
-                OutlinedTextField(
-                    value = trekName,
-                    onValueChange = { trekName = it },
-                    label = { Text("Trek Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                OutlinedTextField(
-                    value = passkey,
-                    onValueChange = { passkey = it },
-                    label = { Text("Passkey / PIN (Optional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (errorMessage != null) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = errorMessage ?: "",
-                        color = MaterialTheme.colorScheme.error,
-                        fontSize = 12.sp
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (discoveredTrek != null) "${discoveredTrek.displayName}'s Trek" else "Kudremukh Trek",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = TrailMeshColors.TextDark
+                        )
+                        Text(
+                            text = "Created by ${discoveredTrek?.displayName ?: "Ash"}",
+                            fontSize = 12.sp,
+                            color = Color(0xFF5A7578)
+                        )
+                        Text(
+                            text = "5 members",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = TrailMeshColors.NatureGreenPrimary
+                        )
+                    }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.weight(1f))
+            if (errorMessage != null) {
+                Text(
+                    text = errorMessage ?: "",
+                    color = TrailMeshColors.EmergencyRedBright,
+                    fontSize = 12.sp
+                )
+            }
 
-        Button(
-            onClick = {
-                if (manualTrekId.isBlank()) {
-                    errorMessage = "Please specify a valid Trek ID."
-                } else {
-                    val finalName = trekName.ifBlank { "Trek ${manualTrekId.takeLast(4)}" }
-                    viewModel.joinTrek(manualTrekId.trim().uppercase(), finalName, passkey.trim().ifEmpty { null })
-                    onTrekJoined()
-                }
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Icon(Icons.Default.GroupAdd, contentDescription = null)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Join Trek")
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Primary Button: Join Trek (Soft mint pill)
+            Button(
+                onClick = {
+                    if (trekIdInput.isBlank()) {
+                        errorMessage = "Please enter a valid Trek ID."
+                    } else {
+                        val trekName = if (discoveredTrek != null) "${discoveredTrek.displayName}'s Trek" else "Kudremukh Trek"
+                        viewModel.joinTrek(trekIdInput.trim().uppercase(), trekName, null)
+                        onTrekJoined()
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = TrailMeshColors.MintSoft,
+                    contentColor = TrailMeshColors.MintDarkText
+                ),
+                shape = TrailMeshShapes.ButtonPill,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Group,
+                    contentDescription = null,
+                    tint = TrailMeshColors.MintDarkText,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Join Trek",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TrailMeshColors.MintDarkText
+                )
+            }
         }
     }
 }

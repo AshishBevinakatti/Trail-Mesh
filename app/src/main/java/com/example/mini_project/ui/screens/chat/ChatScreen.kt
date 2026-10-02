@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,10 +23,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Route
@@ -35,7 +36,6 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -56,20 +56,9 @@ import androidx.compose.ui.unit.sp
 import com.example.mini_project.domain.model.Message
 import com.example.mini_project.domain.model.MessageStatus
 import com.example.mini_project.ui.MainViewModel
-import com.example.mini_project.ui.components.MessageStatusBadge
-import com.example.mini_project.ui.components.PriorityBadge
-import com.example.mini_project.ui.theme.AlpinePineDark
-import com.example.mini_project.ui.theme.AlpinePineLight
-import com.example.mini_project.ui.theme.AlpinePinePrimary
-import com.example.mini_project.ui.theme.AlpinePineSoft
-import com.example.mini_project.ui.theme.FlareRed
-import com.example.mini_project.ui.theme.FlareRedSoft
-import com.example.mini_project.ui.theme.MountainBorder
-import com.example.mini_project.ui.theme.SlateGranite
-import com.example.mini_project.ui.theme.SlateGraniteLight
-import com.example.mini_project.ui.theme.SlateGraniteMuted
-import com.example.mini_project.ui.theme.TrailAmber
-import com.example.mini_project.ui.theme.TrailAmberSoft
+import com.example.mini_project.ui.components.MountainBanner
+import com.example.mini_project.ui.theme.TrailMeshColors
+import com.example.mini_project.ui.theme.TrailMeshShapes
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -78,7 +67,9 @@ import java.util.Locale
 fun ChatScreen(
     viewModel: MainViewModel,
     peerId: String,
-    onViewRoute: () -> Unit
+    onBackClick: () -> Unit = {},
+    onViewRoute: () -> Unit,
+    onOpenImageTransfer: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val peers by viewModel.peers.collectAsState()
@@ -105,9 +96,10 @@ fun ChatScreen(
                 }
                 if (bytes != null && bytes.isNotEmpty()) {
                     viewModel.sendImageTransfer(peerId, bytes)
+                    onOpenImageTransfer()
                 }
             } catch (e: Exception) {
-                // Ignore or handle read error gracefully
+                // Ignore or log error
             }
         }
     }
@@ -121,36 +113,42 @@ fun ChatScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .background(TrailMeshColors.BackgroundPrimary)
     ) {
-        // Chat Header with route indicator
+        // Chat Header (Screen 8 design)
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = androidx.compose.foundation.BorderStroke(1.dp, MountainBorder)
+            shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
+            colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceDark),
+            border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                IconButton(onClick = onBackClick) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = TrailMeshColors.TextPrimary
+                    )
+                }
+
                 // Avatar
                 Box(
                     modifier = Modifier
                         .size(42.dp)
-                        .background(
-                            if (targetPeer?.isDirectlyConnected == true) AlpinePineSoft else SlateGraniteLight,
-                            shape = CircleShape
-                        ),
+                        .background(TrailMeshColors.SurfaceCard, CircleShape)
+                        .border(1.5.dp, TrailMeshColors.MintSoft, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = peerName.take(1).uppercase(),
                         fontWeight = FontWeight.Bold,
                         fontSize = 17.sp,
-                        color = if (targetPeer?.isDirectlyConnected == true) AlpinePineDark else SlateGraniteMuted
+                        color = TrailMeshColors.MintSoft
                     )
                 }
 
@@ -161,51 +159,38 @@ fun ChatScreen(
                         text = peerName,
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp,
-                        color = SlateGranite
+                        color = TrailMeshColors.TextPrimary
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .background(
-                                    if (targetPeer?.isDirectlyConnected == true) AlpinePinePrimary else TrailAmber,
-                                    shape = CircleShape
-                                )
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = if (targetPeer?.isDirectlyConnected == true) "Direct BLE Link • Active" else "Multi-Hop Mesh Route",
-                            fontSize = 11.sp,
-                            color = if (targetPeer?.isDirectlyConnected == true) AlpinePinePrimary else TrailAmber,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
+                    Text(
+                        text = if (targetPeer?.isDirectlyConnected == true) "Online • 1 hop" else "Online • Multi-hop",
+                        fontSize = 12.sp,
+                        color = TrailMeshColors.NatureGreenLight,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
 
-                // Inspect Path button
                 FilledTonalIconButton(
                     onClick = onViewRoute,
                     colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = SlateGraniteLight,
-                        contentColor = SlateGranite
+                        containerColor = TrailMeshColors.SurfaceCard,
+                        contentColor = TrailMeshColors.MintLight
                     )
                 ) {
                     Icon(
                         imageVector = Icons.Default.Route,
-                        contentDescription = "Inspect Mesh Route",
+                        contentDescription = "Inspect Route",
                         modifier = Modifier.size(20.dp)
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Message List
+        // Messages List
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             state = listState,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -214,37 +199,23 @@ fun ChatScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 40.dp, horizontal = 24.dp),
+                            .padding(vertical = 40.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(
-                                modifier = Modifier
-                                    .size(54.dp)
-                                    .background(AlpinePineSoft, shape = CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Chat,
-                                    contentDescription = null,
-                                    tint = AlpinePinePrimary,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(12.dp))
                             Text(
-                                text = "Start Offline Trail Conversation",
+                                text = "Offline Trail Conversation",
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                                color = SlateGranite
+                                fontSize = 16.sp,
+                                color = TrailMeshColors.TextPrimary
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Messages transmit peer-to-peer over Bluetooth without internet or cellular reception.",
+                                text = "Messages relay peer-to-peer over Bluetooth mesh without cellular service.",
                                 fontSize = 12.sp,
-                                color = SlateGraniteMuted,
+                                color = TrailMeshColors.TextSecondary,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                lineHeight = 17.sp
+                                modifier = Modifier.padding(horizontal = 24.dp)
                             )
                         }
                     }
@@ -252,45 +223,31 @@ fun ChatScreen(
             }
 
             items(chatMessages) { message ->
-                MessageBubble(message = message)
+                ShowcaseMessageBubble(message = message)
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Input Field, Photo Attach, and Send Button
+        // Input Bar (Screen 8 design)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 6.dp),
+                .background(TrailMeshColors.SurfaceDark)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Photo Attach Button
-            FilledTonalIconButton(
-                onClick = { imagePickerLauncher.launch("image/*") },
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = SlateGraniteLight,
-                    contentColor = SlateGranite
-                ),
-                modifier = Modifier.size(46.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.AddPhotoAlternate,
-                    contentDescription = "Send Photo over Mesh",
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
+            // Text Input
             OutlinedTextField(
                 value = textInput,
                 onValueChange = { textInput = it },
-                placeholder = { Text("Offline message...", fontSize = 14.sp) },
+                placeholder = { Text("Type a message...", color = TrailMeshColors.TextMuted, fontSize = 14.sp) },
                 shape = RoundedCornerShape(24.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = AlpinePinePrimary,
-                    unfocusedBorderColor = MountainBorder
+                    focusedBorderColor = TrailMeshColors.BorderSubtle,
+                    unfocusedBorderColor = TrailMeshColors.BorderSubtle,
+                    focusedTextColor = TrailMeshColors.TextPrimary,
+                    unfocusedTextColor = TrailMeshColors.TextPrimary,
+                    focusedContainerColor = TrailMeshColors.BackgroundDark,
+                    unfocusedContainerColor = TrailMeshColors.BackgroundDark
                 ),
                 modifier = Modifier.weight(1f),
                 singleLine = false,
@@ -299,6 +256,22 @@ fun ChatScreen(
 
             Spacer(modifier = Modifier.width(8.dp))
 
+            // Attachment Paperclip / Photo icon
+            IconButton(
+                onClick = { imagePickerLauncher.launch("image/*") },
+                modifier = Modifier.size(42.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AttachFile,
+                    contentDescription = "Attach Photo",
+                    tint = TrailMeshColors.TextSecondary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(4.dp))
+
+            // Send Button (Dark teal circle)
             IconButton(
                 onClick = {
                     if (textInput.isNotBlank()) {
@@ -307,14 +280,14 @@ fun ChatScreen(
                     }
                 },
                 modifier = Modifier
-                    .background(AlpinePinePrimary, shape = CircleShape)
-                    .size(46.dp)
+                    .size(44.dp)
+                    .background(TrailMeshColors.NatureGreenPrimary, CircleShape)
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Send,
                     contentDescription = "Send",
                     tint = Color.White,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
         }
@@ -322,25 +295,15 @@ fun ChatScreen(
 }
 
 @Composable
-private fun MessageBubble(message: Message) {
+private fun ShowcaseMessageBubble(message: Message) {
     val isOutgoing = message.isOutgoing
     val alignment = if (isOutgoing) Alignment.End else Alignment.Start
-    val bgColor = when {
-        message.isSos -> FlareRedSoft
-        isOutgoing -> AlpinePinePrimary
-        else -> SlateGraniteLight
-    }
-    val textColor = when {
-        message.isSos -> FlareRed
-        isOutgoing -> Color.White
-        else -> SlateGranite
-    }
-    val metaColor = when {
-        message.isSos -> FlareRed.copy(alpha = 0.8f)
-        isOutgoing -> Color.White.copy(alpha = 0.75f)
-        else -> SlateGraniteMuted
-    }
-    val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+
+    // Outgoing = Soft Mint (#C9F3C7), Incoming = Soft Cream (#F5F1E7) matching Screen 8
+    val bubbleBg = if (isOutgoing) TrailMeshColors.MintSoft else TrailMeshColors.CreamPrimary
+    val textColor = if (isOutgoing) TrailMeshColors.MintDarkText else TrailMeshColors.TextDark
+    val metaColor = if (isOutgoing) TrailMeshColors.MintDarkText.copy(alpha = 0.7f) else Color(0xFF5A7578)
+    val timeFormat = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -348,27 +311,18 @@ private fun MessageBubble(message: Message) {
     ) {
         Box(
             modifier = Modifier
-                .then(
-                    if (message.isSos) Modifier.border(1.dp, FlareRed, RoundedCornerShape(16.dp))
-                    else Modifier
-                )
                 .background(
-                    color = bgColor,
+                    color = bubbleBg,
                     shape = RoundedCornerShape(
-                        topStart = 16.dp,
-                        topEnd = 16.dp,
-                        bottomStart = if (isOutgoing) 16.dp else 4.dp,
-                        bottomEnd = if (isOutgoing) 4.dp else 16.dp
+                        topStart = 18.dp,
+                        topEnd = 18.dp,
+                        bottomStart = if (isOutgoing) 18.dp else 4.dp,
+                        bottomEnd = if (isOutgoing) 4.dp else 18.dp
                     )
                 )
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Column {
-                if (message.isSos) {
-                    PriorityBadge(priority = message.priority)
-                    Spacer(modifier = Modifier.height(6.dp))
-                }
-
                 Text(
                     text = message.payload,
                     fontSize = 14.sp,
@@ -384,17 +338,9 @@ private fun MessageBubble(message: Message) {
                 ) {
                     Text(
                         text = timeFormat.format(Date(message.createdAt)),
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         color = metaColor
                     )
-
-                    if (message.hopCount > 0) {
-                        Text(
-                            text = "• ${message.hopCount} hop${if (message.hopCount > 1) "s" else ""}",
-                            fontSize = 10.sp,
-                            color = metaColor
-                        )
-                    }
 
                     if (isOutgoing) {
                         when (message.status) {
@@ -402,19 +348,14 @@ private fun MessageBubble(message: Message) {
                                 Icon(
                                     imageVector = Icons.Default.DoneAll,
                                     contentDescription = "Delivered",
-                                    tint = if (isOutgoing && !message.isSos) AlpinePineSoft else AlpinePinePrimary,
-                                    modifier = Modifier.size(13.dp)
+                                    tint = TrailMeshColors.NatureGreenPrimary,
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
                             MessageStatus.FORWARDED -> {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = "Relayed",
-                                    tint = metaColor,
-                                    modifier = Modifier.size(13.dp)
-                                )
+                                Text("• Relayed", fontSize = 10.sp, color = metaColor)
                             }
-                            MessageStatus.QUEUED, MessageStatus.SENDING, MessageStatus.RETRYING -> {
+                            MessageStatus.QUEUED, MessageStatus.SENDING -> {
                                 Icon(
                                     imageVector = Icons.Default.HourglassTop,
                                     contentDescription = "Queued",
@@ -423,8 +364,9 @@ private fun MessageBubble(message: Message) {
                                 )
                             }
                             MessageStatus.FAILED -> {
-                                Text("✕ Failed", fontSize = 10.sp, color = FlareRed)
+                                Text("• Failed", fontSize = 10.sp, color = TrailMeshColors.EmergencyRed)
                             }
+                            else -> {}
                         }
                     }
                 }

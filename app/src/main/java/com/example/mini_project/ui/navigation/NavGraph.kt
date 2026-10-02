@@ -1,6 +1,8 @@
 package com.example.mini_project.ui.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -10,18 +12,21 @@ import androidx.navigation.navArgument
 import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.screens.chat.ChatScreen
 import com.example.mini_project.ui.screens.diagnostics.DiagnosticsScreen
+import com.example.mini_project.ui.screens.diagnostics.MessageDetailsScreen
 import com.example.mini_project.ui.screens.home.HomeScreen
+import com.example.mini_project.ui.screens.notifications.NotificationsScreen
 import com.example.mini_project.ui.screens.peers.NearbyPeersScreen
 import com.example.mini_project.ui.screens.permissions.PermissionScreen
+import com.example.mini_project.ui.screens.profile.ProfileScreen
 import com.example.mini_project.ui.screens.route.RouteToFriendScreen
+import com.example.mini_project.ui.screens.settings.SettingsScreen
 import com.example.mini_project.ui.screens.sos.SosScreen
+import com.example.mini_project.ui.screens.splash.SplashScreen
 import com.example.mini_project.ui.screens.topology.TopologyScreen
+import com.example.mini_project.ui.screens.transfer.ImageTransferScreen
 import com.example.mini_project.ui.screens.trek.CreateTrekScreen
 import com.example.mini_project.ui.screens.trek.JoinTrekScreen
 import com.example.mini_project.ui.screens.trek.TrekDashboardScreen
-
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 
 @Composable
 fun AppNavGraph(
@@ -32,17 +37,32 @@ fun AppNavGraph(
     val permissionsGranted by viewModel.permissionsGranted.collectAsState()
     val isBluetoothEnabled by viewModel.isBluetoothEnabled.collectAsState()
 
-    val startDestination = if (permissionsGranted && isBluetoothEnabled) {
-        Screen.Home.route
-    } else {
-        Screen.Permissions.route
-    }
+    // Start with Splash Screen matching Screen 1 in showcase
+    val startDestination = Screen.Splash.route
 
     NavHost(
         navController = navController,
         startDestination = startDestination,
         modifier = modifier
     ) {
+        // Screen 1: Splash / Onboarding
+        composable(Screen.Splash.route) {
+            SplashScreen(
+                onGetStarted = {
+                    if (permissionsGranted && isBluetoothEnabled) {
+                        navController.navigate(Screen.Home.route) {
+                            popUpTo(Screen.Splash.route) { inclusive = true }
+                        }
+                    } else {
+                        navController.navigate(Screen.Permissions.route) {
+                            popUpTo(Screen.Splash.route) { inclusive = true }
+                        }
+                    }
+                }
+            )
+        }
+
+        // Screen 2: Home Dashboard
         composable(Screen.Home.route) {
             HomeScreen(
                 viewModel = viewModel,
@@ -52,13 +72,16 @@ fun AppNavGraph(
                 onViewTopology = { navController.navigate(Screen.Topology.route) },
                 onTriggerSos = { navController.navigate(Screen.Sos.route) },
                 onOpenTrekDashboard = { navController.navigate(Screen.TrekDashboard.route) },
-                onOpenChat = { peerId -> navController.navigate(Screen.Chat.createRoute(peerId)) }
+                onOpenChat = { peerId -> navController.navigate(Screen.Chat.createRoute(peerId)) },
+                onOpenSettings = { navController.navigate(Screen.Settings.route) }
             )
         }
 
+        // Screen 3: Create Trek
         composable(Screen.CreateTrek.route) {
             CreateTrekScreen(
                 viewModel = viewModel,
+                onBackClick = { navController.popBackStack() },
                 onTrekCreated = {
                     navController.popBackStack()
                     navController.navigate(Screen.TrekDashboard.route)
@@ -66,9 +89,11 @@ fun AppNavGraph(
             )
         }
 
+        // Screen 4: Join Trek
         composable(Screen.JoinTrek.route) {
             JoinTrekScreen(
                 viewModel = viewModel,
+                onBackClick = { navController.popBackStack() },
                 onTrekJoined = {
                     navController.popBackStack()
                     navController.navigate(Screen.TrekDashboard.route)
@@ -76,6 +101,7 @@ fun AppNavGraph(
             )
         }
 
+        // Screen 5: Group / Members
         composable(Screen.TrekDashboard.route) {
             TrekDashboardScreen(
                 viewModel = viewModel,
@@ -92,9 +118,11 @@ fun AppNavGraph(
             )
         }
 
+        // Screen 6: Nearby Hikers / Radar
         composable(Screen.NearbyPeers.route) {
             NearbyPeersScreen(
                 viewModel = viewModel,
+                onBackClick = { navController.popBackStack() },
                 onChatWithPeer = { peerId ->
                     navController.navigate(Screen.Chat.createRoute(peerId))
                 },
@@ -104,6 +132,18 @@ fun AppNavGraph(
             )
         }
 
+        // Screen 7: Trail Map (Topology & Terrain)
+        composable(Screen.Topology.route) {
+            TopologyScreen(
+                viewModel = viewModel,
+                onBackClick = { navController.popBackStack() },
+                onNodeSelected = { peerId ->
+                    navController.navigate(Screen.RouteToFriend.route)
+                }
+            )
+        }
+
+        // Screen 8: Chat / Messaging
         composable(
             route = Screen.Chat.route,
             arguments = listOf(navArgument("peerId") { type = NavType.StringType })
@@ -112,47 +152,99 @@ fun AppNavGraph(
             ChatScreen(
                 viewModel = viewModel,
                 peerId = peerId,
-                onViewRoute = { navController.navigate(Screen.RouteToFriend.route) }
+                onBackClick = { navController.popBackStack() },
+                onViewRoute = { navController.navigate(Screen.RouteToFriend.route) },
+                onOpenImageTransfer = { navController.navigate(Screen.ImageTransfer.createRoute(peerId)) }
             )
         }
 
-        composable(Screen.Sos.route) {
-            SosScreen(viewModel = viewModel)
-        }
-
-        composable(Screen.Topology.route) {
-            TopologyScreen(
+        // Screen 9: Image Transfer
+        composable(
+            route = Screen.ImageTransfer.route,
+            arguments = listOf(navArgument("peerId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val peerId = backStackEntry.arguments?.getString("peerId") ?: ""
+            ImageTransferScreen(
                 viewModel = viewModel,
-                onNodeSelected = { peerId ->
-                    navController.navigate(Screen.Chat.createRoute(peerId))
-                }
+                peerId = peerId,
+                onBackClick = { navController.popBackStack() }
             )
         }
 
+        // Screen 10: SOS Flare (Emergency SOS)
+        composable(Screen.Sos.route) {
+            SosScreen(
+                viewModel = viewModel,
+                onBackClick = { navController.popBackStack() }
+            )
+        }
+
+        // Screen 11: Route to Friend
         composable(Screen.RouteToFriend.route) {
             RouteToFriendScreen(
                 viewModel = viewModel,
+                onBackClick = { navController.popBackStack() },
                 onStartChat = { peerId ->
                     navController.navigate(Screen.Chat.createRoute(peerId))
+                },
+                onViewOnMap = {
+                    navController.navigate(Screen.Topology.route)
                 }
             )
         }
 
+        // Screen 12: Message Details
+        composable(
+            route = Screen.MessageDetails.route,
+            arguments = listOf(navArgument("messageId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val messageId = backStackEntry.arguments?.getString("messageId") ?: "#8f3a2c1e"
+            MessageDetailsScreen(
+                viewModel = viewModel,
+                messageId = messageId,
+                onBackClick = { navController.popBackStack() }
+            )
+        }
+
+        // Screen 13: Settings
+        composable(Screen.Settings.route) {
+            SettingsScreen(
+                viewModel = viewModel,
+                onBackClick = { navController.popBackStack() },
+                onOpenProfile = { navController.navigate(Screen.Profile.route) },
+                onOpenNotifications = { navController.navigate(Screen.Notifications.route) },
+                onOpenAbout = { navController.navigate(Screen.Diagnostics.route) }
+            )
+        }
+
+        // Screen 14: My Profile
+        composable(Screen.Profile.route) {
+            ProfileScreen(
+                viewModel = viewModel,
+                onBackClick = { navController.popBackStack() }
+            )
+        }
+
+        // Notifications Center
+        composable(Screen.Notifications.route) {
+            NotificationsScreen(
+                onBackClick = { navController.popBackStack() }
+            )
+        }
+
+        // Permissions Screen
         composable(Screen.Permissions.route) {
             PermissionScreen(
                 viewModel = viewModel,
                 onAllGranted = {
-                    if (navController.previousBackStackEntry != null) {
-                        navController.popBackStack()
-                    } else {
-                        navController.navigate(Screen.Home.route) {
-                            popUpTo(Screen.Permissions.route) { inclusive = true }
-                        }
+                    navController.navigate(Screen.Home.route) {
+                        popUpTo(Screen.Permissions.route) { inclusive = true }
                     }
                 }
             )
         }
 
+        // Diagnostics Screen
         composable(Screen.Diagnostics.route) {
             DiagnosticsScreen(viewModel = viewModel)
         }

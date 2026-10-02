@@ -11,53 +11,55 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
-private val DarkColorScheme = darkColorScheme(
-    primary = AlpinePineLight,
-    onPrimary = SlateGraniteDark,
-    primaryContainer = AlpinePineDark,
-    onPrimaryContainer = AlpinePineSoft,
-    secondary = TrailAmberLight,
-    onSecondary = SlateGraniteDark,
-    secondaryContainer = TrailAmberDark,
-    onSecondaryContainer = TrailAmberSoft,
-    tertiary = AlpinePineMedium,
-    background = SlateGraniteDark,
-    surface = SlateGranite,
-    surfaceVariant = SlateGraniteMedium,
-    onBackground = MountainSnowBackground,
-    onSurface = MountainSnowBackground,
-    onSurfaceVariant = MountainBorder,
-    error = FlareRed,
-    errorContainer = FlareRedDark,
-    onError = Color.White
+private val TrailMeshDarkColorScheme = darkColorScheme(
+    primary = TrailMeshColors.NatureGreenPrimary,
+    onPrimary = TrailMeshColors.BackgroundDark,
+    primaryContainer = TrailMeshColors.SurfaceVariant,
+    onPrimaryContainer = TrailMeshColors.MintLight,
+    secondary = TrailMeshColors.MintSoft,
+    onSecondary = TrailMeshColors.MintDarkText,
+    secondaryContainer = TrailMeshColors.SurfaceCard,
+    onSecondaryContainer = TrailMeshColors.TextPrimary,
+    tertiary = TrailMeshColors.MountainBlue,
+    onTertiary = Color.White,
+    background = TrailMeshColors.BackgroundPrimary,
+    onBackground = TrailMeshColors.TextPrimary,
+    surface = TrailMeshColors.SurfaceDark,
+    onSurface = TrailMeshColors.TextPrimary,
+    surfaceVariant = TrailMeshColors.SurfaceCard,
+    onSurfaceVariant = TrailMeshColors.TextSecondary,
+    error = TrailMeshColors.EmergencyRed,
+    onError = Color.White,
+    errorContainer = TrailMeshColors.EmergencyBg,
+    onErrorContainer = TrailMeshColors.EmergencyRedBright,
+    outline = TrailMeshColors.BorderSubtle
 )
 
-private val LightColorScheme = lightColorScheme(
-    primary = AlpinePinePrimary,
+private val TrailMeshLightColorScheme = lightColorScheme(
+    primary = TrailMeshLightColors.Primary,
     onPrimary = Color.White,
-    primaryContainer = AlpinePineSoft,
-    onPrimaryContainer = AlpinePineDark,
-    secondary = TrailAmber,
+    primaryContainer = TrailMeshColors.MintLight,
+    onPrimaryContainer = TrailMeshColors.MintDarkText,
+    secondary = TrailMeshColors.NatureGreenLight,
     onSecondary = Color.White,
-    secondaryContainer = TrailAmberSoft,
-    onSecondaryContainer = TrailAmberDark,
-    tertiary = AlpinePineMedium,
-    background = MountainSnowBackground,
-    surface = MountainSurface,
-    surfaceVariant = MountainSurfaceVariant,
-    onBackground = SlateGranite,
-    onSurface = SlateGranite,
-    onSurfaceVariant = SlateGraniteMedium,
-    error = FlareRed,
-    errorContainer = FlareRedSoft,
+    secondaryContainer = TrailMeshColors.CreamPrimary,
+    onSecondaryContainer = TrailMeshLightColors.TextPrimary,
+    tertiary = TrailMeshColors.MountainBlue,
+    onTertiary = Color.White,
+    background = TrailMeshLightColors.Background,
+    onBackground = TrailMeshLightColors.TextPrimary,
+    surface = TrailMeshLightColors.Surface,
+    onSurface = TrailMeshLightColors.TextPrimary,
+    surfaceVariant = TrailMeshLightColors.SurfaceVariant,
+    onSurfaceVariant = TrailMeshLightColors.TextSecondary,
+    error = TrailMeshColors.EmergencyRed,
     onError = Color.White,
-    outline = MountainBorder
+    outline = TrailMeshLightColors.Border
 )
 
 @Composable
-fun MiniprojectTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    // Default to false so TrailMesh's handcrafted Alpine theme displays consistently
+fun TrailMeshTheme(
+    darkTheme: Boolean = true, // Default to deep forest dark theme from showcase
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
@@ -66,13 +68,27 @@ fun MiniprojectTheme(
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
+        darkTheme -> TrailMeshDarkColorScheme
+        else -> TrailMeshLightColorScheme
     }
 
     MaterialTheme(
         colorScheme = colorScheme,
         typography = Typography,
+        content = content
+    )
+}
+
+// Keep MiniprojectTheme alias for backwards compatibility
+@Composable
+fun MiniprojectTheme(
+    darkTheme: Boolean = true,
+    dynamicColor: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    TrailMeshTheme(
+        darkTheme = darkTheme,
+        dynamicColor = dynamicColor,
         content = content
     )
 }
