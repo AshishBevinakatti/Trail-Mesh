@@ -62,7 +62,8 @@ fun NearbyPeersScreen(
     onChatWithPeer: (String) -> Unit,
     onViewRouteToPeer: (String) -> Unit
 ) {
-    val peers by viewModel.peers.collectAsState()
+    val rawPeers by viewModel.peers.collectAsState()
+    val peers = rawPeers.filter { !viewModel.peerManager.isSelfNode(it.peerId) }
     val isScanning by viewModel.isScanning.collectAsState()
     val activeTrekId by viewModel.userPreferences.activeTrekIdFlow.collectAsState()
 
@@ -411,8 +412,13 @@ private fun HikerRadarListRow(
                         modifier = Modifier.size(13.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
+                    val linkType = when {
+                        peer.isDirectlyConnected -> "Connected"
+                        peer.rssi != 0 -> "Direct BLE"
+                        else -> "Multi-hop"
+                    }
                     Text(
-                        text = "${peer.rssi} dBm • ${if (peer.isDirectlyConnected) "Direct link" else "Multi-hop"}",
+                        text = "${peer.rssi} dBm • $linkType",
                         fontSize = 11.sp,
                         color = TrailMeshColors.TextSecondary
                     )

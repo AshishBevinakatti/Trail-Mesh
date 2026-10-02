@@ -159,8 +159,12 @@ class MessageForwarder(
             return ForwardingResult.TTL_EXPIRED
         }
 
-        val destination = packet.header.destinationId
-        val isForMe = destination == localNodeId || destination == Message.BROADCAST_DESTINATION
+        val destination = packet.header.destinationId.trim()
+        val localTrimmed = localNodeId.trim()
+        val isForMe = destination.equals(localTrimmed, ignoreCase = true) ||
+                destination.startsWith(localTrimmed, ignoreCase = true) ||
+                localTrimmed.startsWith(destination, ignoreCase = true) ||
+                destination == Message.BROADCAST_DESTINATION
 
         // Handle ACK packet
         if (packet.header.type == MessageType.ACK) {

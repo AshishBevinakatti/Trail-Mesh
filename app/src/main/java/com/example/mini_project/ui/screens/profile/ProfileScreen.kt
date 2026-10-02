@@ -181,7 +181,7 @@ fun ProfileScreen(
             }
 
             Text(
-                text = "Trekker-${localNodeId.takeLast(4).uppercase()} • ${activeTrekName ?: "Solo Trekker"}",
+                text = "Trekker-${localNodeId.removePrefix("TM-").takeLast(3).uppercase()} • ${activeTrekName ?: "Solo Trekker"}",
                 fontSize = 13.sp,
                 color = TrailMeshColors.TextSecondary
             )
@@ -219,9 +219,10 @@ fun ProfileScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    val hikersMetCount = peers.count { !viewModel.peerManager.isSelfNode(it.peerId) }
                     ProfileStatCard(
                         title = "Hikers Met",
-                        value = "${peers.size}",
+                        value = "$hikersMetCount",
                         modifier = Modifier.weight(1f)
                     )
                     ProfileStatCard(

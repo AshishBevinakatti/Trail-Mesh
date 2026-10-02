@@ -48,6 +48,10 @@ class PeerRepository(private val database: TrailMeshDatabase) {
     fun updateLastSeen(peerId: String, lastSeen: Long, rssi: Int) {
         database.peerDao.updateLastSeen(peerId, lastSeen, rssi)
     }
+
+    fun deletePeer(peerId: String) {
+        database.peerDao.deletePeer(peerId)
+    }
 }
 
 open class MessageRepository(private val database: TrailMeshDatabase? = null) {

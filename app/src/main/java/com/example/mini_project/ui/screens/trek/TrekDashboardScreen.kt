@@ -64,7 +64,7 @@ fun TrekDashboardScreen(
     val activeTrekId by viewModel.userPreferences.activeTrekIdFlow.collectAsState()
     val activeTrekName by viewModel.userPreferences.activeTrekNameFlow.collectAsState()
     val peers by viewModel.peers.collectAsState()
-    val trekMembers: List<Peer> = if (activeTrekId != null) peers.filter { it.trekId == activeTrekId } else emptyList()
+    val trekMembers: List<Peer> = if (activeTrekId != null) peers.filter { it.trekId == activeTrekId && !viewModel.peerManager.isSelfNode(it.peerId) } else emptyList()
 
     var selectedTab by remember { mutableStateOf(0) } // 0 = Members, 1 = Invites
     var showLeaveDialog by remember { mutableStateOf(false) }

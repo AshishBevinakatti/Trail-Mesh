@@ -93,7 +93,7 @@ fun HomeScreen(
 
     val trekNameDisplay = activeTrekName ?: "No Active Trek"
     val isGroupActive = activeTrekId != null
-    val trekMembers = if (isGroupActive) peers.filter { it.trekId == activeTrekId } else emptyList()
+    val trekMembers = if (isGroupActive) peers.filter { it.trekId == activeTrekId && !viewModel.peerManager.isSelfNode(it.peerId) } else emptyList()
     val memberCount = if (isGroupActive) trekMembers.size + 1 else 1
 
     LazyColumn(

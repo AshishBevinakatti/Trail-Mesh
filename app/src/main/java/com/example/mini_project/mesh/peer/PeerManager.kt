@@ -43,12 +43,21 @@ class PeerManager(
         startPruningJob()
     }
 
+    fun isSelfNode(peerId: String): Boolean {
+        if (peerId.isBlank()) return true
+        val p = peerId.trim()
+        val l = localNodeId.trim()
+        return p.equals(l, ignoreCase = true) ||
+                p.startsWith(l, ignoreCase = true) ||
+                l.startsWith(p, ignoreCase = true)
+    }
+
     fun onBeaconReceived(beacon: DiscoveredBeacon, activeTrekId: String?) {
         val payload = beacon.payload
-        val peerId = payload.nodeId
+        val peerId = payload.nodeId.trim()
 
         // Ignore our own broadcasted beacons
-        if (peerId.equals(localNodeId, ignoreCase = true) || peerId.isBlank()) {
+        if (isSelfNode(peerId)) {
             return
         }
 
@@ -132,7 +141,13 @@ class PeerManager(
     }
 
     fun getPeer(peerId: String): Peer? {
-        return peerMap[peerId]
+        val trimmed = peerId.trim()
+        return peerMap[trimmed]
+            ?: peerMap.values.find {
+                it.peerId.equals(trimmed, ignoreCase = true) ||
+                it.peerId.startsWith(trimmed, ignoreCase = true) ||
+                trimmed.startsWith(it.peerId, ignoreCase = true)
+            }
     }
 
     fun getAllPeers(): List<Peer> {

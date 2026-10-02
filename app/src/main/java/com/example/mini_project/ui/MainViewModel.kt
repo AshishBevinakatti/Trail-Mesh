@@ -165,17 +165,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _messages.value = messageRepository.getAllMessages()
         _routes.value = routeRepository.getAllValidRoutes()
 
+        // Clean up any legacy self-peer records from database
+        peerRepository.deletePeer(localNodeId)
+        if (localNodeId.length >= 6) {
+            peerRepository.deletePeer(localNodeId.take(6))
+        }
+
         refreshPermissions()
 
         // Sync topology, route recovery, and persist peers
         peerManager.onPeerDiscovered = { peer ->
-            peerRepository.savePeer(peer)
-            topologyGraph.addEdge(localNodeId, peer.peerId)
-            _adjacencyList.value = topologyGraph.getSnapshot()
-            val directRoute = Route.direct(localNodeId, peer.peerId)
-            routeRepository.saveRoute(directRoute)
-            _routes.value = routeRepository.getAllValidRoutes()
-            storeAndForwardEngine.processPendingRetries()
+            if (!peerManager.isSelfNode(peer.peerId)) {
+                peerRepository.savePeer(peer)
+                topologyGraph.addEdge(localNodeId, peer.peerId)
+                _adjacencyList.value = topologyGraph.getSnapshot()
+                val directRoute = Route.direct(localNodeId, peer.peerId)
+                routeRepository.saveRoute(directRoute)
+                _routes.value = routeRepository.getAllValidRoutes()
+                storeAndForwardEngine.processPendingRetries()
+            }
         }
 
         peerManager.onPeerLost = { lostPeerId ->

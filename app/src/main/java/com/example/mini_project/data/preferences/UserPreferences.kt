@@ -36,16 +36,21 @@ class UserPreferences(context: Context) {
     fun getNodeId(): String {
         var id = prefs.getString(KEY_NODE_ID, null)
         if (id.isNullOrBlank()) {
-            // Generate a compact 8-character hex ID prefixed with TM-
-            val randomUuid = UUID.randomUUID().toString().replace("-", "").take(8).uppercase()
+            // Generate a compact 6-character hex ID: "TM-" + 3 hex chars e.g. "TM-A4F"
+            val randomUuid = UUID.randomUUID().toString().replace("-", "").take(3).uppercase()
             id = "TM-$randomUuid"
+            prefs.edit().putString(KEY_NODE_ID, id).apply()
+        } else if (id.length > 6) {
+            // Normalize legacy 11-char IDs to 6 chars for complete parity with BLE beacon payload
+            id = id.take(6)
             prefs.edit().putString(KEY_NODE_ID, id).apply()
         }
         return id
     }
 
     fun getDisplayName(): String {
-        return prefs.getString(KEY_DISPLAY_NAME, "Trekker-${getNodeId().takeLast(4)}") ?: "Trekker"
+        val suffix = getNodeId().removePrefix("TM-").takeLast(3)
+        return prefs.getString(KEY_DISPLAY_NAME, "Trekker-$suffix") ?: "Trekker"
     }
 
     fun setDisplayName(name: String) {

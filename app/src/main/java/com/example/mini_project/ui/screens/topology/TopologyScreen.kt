@@ -64,7 +64,7 @@ fun TopologyScreen(
     val selectedPeer = peers.find { it.peerId == selectedPeerId }
 
     val allNodeIds = remember(peers, localNodeId) {
-        listOf(localNodeId) + peers.map { it.peerId }
+        listOf(localNodeId) + peers.filter { !viewModel.peerManager.isSelfNode(it.peerId) }.map { it.peerId }
     }
 
     Column(

@@ -77,10 +77,16 @@ fun ChatScreen(
     val targetPeer = peers.find { it.peerId == peerId }
     val peerName = targetPeer?.displayName ?: if (peerId == Message.BROADCAST_DESTINATION) "Trek Broadcast" else "Hiker $peerId"
 
+    val trimmedTargetId = peerId.trim()
     val chatMessages = allMessages.filter { msg ->
-        (msg.destinationId == peerId && msg.isOutgoing) ||
-        (msg.senderId == peerId && !msg.isOutgoing) ||
-        (peerId == Message.BROADCAST_DESTINATION && msg.isBroadcast)
+        if (trimmedTargetId == Message.BROADCAST_DESTINATION) {
+            msg.isBroadcast
+        } else {
+            val dest = msg.destinationId.trim()
+            val sender = msg.senderId.trim()
+            (msg.isOutgoing && (dest.equals(trimmedTargetId, ignoreCase = true) || dest.startsWith(trimmedTargetId, ignoreCase = true) || trimmedTargetId.startsWith(dest, ignoreCase = true))) ||
+            (!msg.isOutgoing && (sender.equals(trimmedTargetId, ignoreCase = true) || sender.startsWith(trimmedTargetId, ignoreCase = true) || trimmedTargetId.startsWith(sender, ignoreCase = true)))
+        }
     }
 
     var textInput by remember { mutableStateOf("") }
