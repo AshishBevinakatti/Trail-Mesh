@@ -167,6 +167,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 broadcastPacket(packet)
             }
         )
+        // Audible + haptic + system-notification alarm for incoming distress.
+        // Previously this callback was never assigned, so a delivered SOS was a
+        // silent DB row nobody noticed unless staring at the SOS screen.
+        sosManager.onEmergencyAlertReceived = { alert ->
+            triggerSosAlarm(alert)
+        }
 
         // Load persisted messages and routes from local Room database
         _messages.value = messageRepository.getAllMessages()
@@ -225,11 +231,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun broadcastPacket(packet: MeshPacket) {
-        val connectedPeers = peerManager.getConnectedPeers()
-        connectedPeers.forEach { peer ->
-            peer.bluetoothAddress?.let { addr ->
-                packetScheduler.enqueue(packet, addr)
-            }
+        // Fan out to ALL known peers with a BT address (connected + discovered),
+        // not just GATT-connected ones. Discovered peers sit in DISCONNECTED until
+        // something opens GATT (only ChatScreen auto-connects), so restricting to
+        // connected peers meant SOS/PEER_INFO shouted into empty air whenever the
+        // user had never opened chat. gattClient.sendPacket() connects on demand.
+        val targets = (peerManager.getConnectedPeers() + peerManager.getAllPeers())
+            .mapNotNull { it.bluetoothAddress }
+            .distinct()
+        if (targets.isEmpty()) {
+            android.util.Log.w("MainViewModel", "[BC] broadcast ${packet.header.type}: no known peers with BT address, dropping ${packet.header.messageId}")
+            return
+        }
+        android.util.Log.d("MainViewModel", "[BC] broadcast ${packet.header.type} ${packet.header.messageId} to ${targets.size} peer(s)")
+        targets.forEach { addr ->
+            packetScheduler.enqueue(packet, addr)
         }
     }
 
@@ -513,6 +529,96 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 else -> {}
             }
+        }
+    }
+
+    /**
+     * Loud SOS alarm: system notification (HIGH channel) + SOS vibration
+     * pattern (... --- ...) + alarm ringtone. Runs on the BLE callback thread,
+     * so everything is guarded — an alarm failure must never break packet flow.
+     */
+    private fun triggerSosAlarm(alert: com.example.mini_project.sos.DistressAlert) {
+        try {
+            val app = getApplication<Application>()
+            val senderLabel = alert.senderName.ifBlank { alert.senderId }
+
+            // 1. System notification on a dedicated HIGH-importance channel
+            try {
+                val channelId = "trailmesh_sos"
+                val nm = app.getSystemService(android.app.NotificationManager::class.java)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    nm?.createNotificationChannel(
+                        android.app.NotificationChannel(
+                            channelId,
+                            "Emergency SOS",
+                            android.app.NotificationManager.IMPORTANCE_HIGH
+                        ).apply { description = "Distress alerts from trek members" }
+                    )
+                }
+                val openApp = android.app.PendingIntent.getActivity(
+                    app,
+                    alert.alertId.hashCode(),
+                    android.content.Intent(app, com.example.mini_project.MainActivity::class.java),
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+                        (if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
+                            android.app.PendingIntent.FLAG_IMMUTABLE else 0)
+                )
+                val notification = androidx.core.app.NotificationCompat.Builder(app, channelId)
+                    .setSmallIcon(com.example.mini_project.R.mipmap.ic_launcher)
+                    .setContentTitle("SOS from $senderLabel")
+                    .setContentText(alert.messageText)
+                    .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(alert.messageText))
+                    .setPriority(androidx.core.app.NotificationCompat.PRIORITY_MAX)
+                    .setCategory(androidx.core.app.NotificationCompat.CATEGORY_ALARM)
+                    .setAutoCancel(true)
+                    .setContentIntent(openApp)
+                    .build()
+                val canNotify = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
+                    androidx.core.content.ContextCompat.checkSelfPermission(
+                        app, android.Manifest.permission.POST_NOTIFICATIONS
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (canNotify) {
+                    androidx.core.app.NotificationManagerCompat.from(app)
+                        .notify(alert.alertId.hashCode(), notification)
+                } else {
+                    android.util.Log.w("MainViewModel", "[SOS] POST_NOTIFICATIONS not granted, skipping system notification (vibrate+sound still fire)")
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("MainViewModel", "[SOS] notification failed: ${e.message}")
+            }
+
+            // 2. SOS vibration pattern (... --- ...)
+            try {
+                val pattern = longArrayOf(0, 300, 200, 300, 200, 700, 200, 700, 200, 700, 300, 300, 200, 300)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    val vm = app.getSystemService(android.os.VibratorManager::class.java)
+                    vm?.defaultVibrator?.vibrate(
+                        android.os.VibrationEffect.createWaveform(pattern, -1)
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    val vib = app.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                        vib?.vibrate(android.os.VibrationEffect.createWaveform(pattern, -1))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        vib?.vibrate(pattern, -1)
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("MainViewModel", "[SOS] vibration failed: ${e.message}")
+            }
+
+            // 3. Alarm ringtone (falls back to notification sound)
+            try {
+                val uri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM)
+                    ?: android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+                uri?.let { android.media.RingtoneManager.getRingtone(app, it)?.play() }
+            } catch (e: Exception) {
+                android.util.Log.w("MainViewModel", "[SOS] ringtone failed: ${e.message}")
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("MainViewModel", "[SOS] alarm failed: ${e.message}")
         }
     }
 

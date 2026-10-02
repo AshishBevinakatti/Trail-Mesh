@@ -35,6 +35,9 @@
         android:name="android.permission.BLUETOOTH_CONNECT"
         tools:targetApi="s" />
 
+    <!-- Vibration for emergency SOS alarm (normal permission, auto-granted) -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
     <!-- Foreground service and notifications for continuous mesh maintenance -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission
