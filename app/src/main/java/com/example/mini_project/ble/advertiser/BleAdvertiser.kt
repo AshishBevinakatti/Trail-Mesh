@@ -87,15 +87,19 @@ class BleAdvertiser(
             .setTimeout(0) // Run until explicitly stopped
             .build()
 
-        val data = AdvertiseData.Builder()
-            .addServiceUuid(BleConstants.TRAILMESH_PARCEL_UUID)
+        val advertiseData = AdvertiseData.Builder()
             .addManufacturerData(BleConstants.MANUFACTURER_ID, payload.toByteArray())
-            .setIncludeDeviceName(false) // Keep size well under 31 bytes
+            .setIncludeDeviceName(false)
             .setIncludeTxPowerLevel(false)
             .build()
 
+        val scanResponse = AdvertiseData.Builder()
+            .addServiceUuid(BleConstants.TRAILMESH_PARCEL_UUID)
+            .setIncludeDeviceName(false)
+            .build()
+
         try {
-            advertiser?.startAdvertising(settings, data, advertiseCallback)
+            advertiser?.startAdvertising(settings, advertiseData, scanResponse, advertiseCallback)
             Log.d(TAG, "[BLE_ADV] Requested advertising start for node ${payload.nodeId}")
             return true
         } catch (e: Exception) {

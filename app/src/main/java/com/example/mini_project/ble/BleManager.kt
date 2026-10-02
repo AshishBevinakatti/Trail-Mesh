@@ -135,16 +135,35 @@ class BleManager(
     }
 
     fun sendPacket(targetAddress: String, packet: MeshPacket, onComplete: (Boolean) -> Unit) {
-        // If the peer is connected to our local GATT server, notify them via TX characteristic
-        if (gattServer.isClientConnected(targetAddress)) {
+        // Prefer GATT client write: it has explicit write confirmation, MTU-aware
+        // queueing and on-demand reconnect. Server notify returns SUCCESS even
+        // when the peer never enabled CCCD, causing silent loss with fake DELIVERED.
+        if (gattClient.isServiceReady(targetAddress) || gattClient.isConnected(targetAddress)) {
+            gattClient.sendPacket(targetAddress, packet) { ok ->
+                if (ok) {
+                    Log.d(TAG, "[BLE_MGR] Packet sent via GATT client write to $targetAddress")
+                    onComplete(true)
+                } else if (gattServer.isNotificationReady(targetAddress)) {
+                    Log.d(TAG, "[BLE_MGR] Client write failed, fallback to server notify for $targetAddress")
+                    val sent = gattServer.sendPacket(targetAddress, packet)
+                    onComplete(sent)
+                } else {
+                    onComplete(false)
+                }
+            }
+            return
+        }
+        // No client link: use server notify only if peer enabled CCCD, else client (queues + connects)
+        if (gattServer.isNotificationReady(targetAddress)) {
             val sent = gattServer.sendPacket(targetAddress, packet)
             if (sent) {
                 Log.d(TAG, "[BLE_MGR] Packet delivered via GATT server notification to $targetAddress")
                 onComplete(true)
                 return
             }
+        } else if (gattServer.isClientConnected(targetAddress)) {
+            Log.d(TAG, "[BLE_MGR] Server client $targetAddress connected but CCCD not ready, using client write path")
         }
-        // Otherwise send via GATT client write (with automatic on-demand connection & queueing)
         gattClient.sendPacket(targetAddress, packet, onComplete)
     }
 
@@ -159,6 +178,10 @@ class BleManager(
 
     fun isPeerConnected(deviceAddress: String): Boolean {
         return gattClient.isConnected(deviceAddress) || gattServer.isClientConnected(deviceAddress)
+    }
+
+    fun isPeerReady(deviceAddress: String): Boolean {
+        return gattClient.isServiceReady(deviceAddress) || gattServer.isNotificationReady(deviceAddress)
     }
 
     fun stopMeshServices() {

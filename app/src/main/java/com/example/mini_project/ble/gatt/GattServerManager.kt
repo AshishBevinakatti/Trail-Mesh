@@ -31,6 +31,10 @@ class GattServerManager(
 
     private var gattServer: BluetoothGattServer? = null
     private val connectedClients = ConcurrentHashMap<String, BluetoothDevice>()
+    // MACs that completed CCCD write (TX notifications actually enabled).
+    // notifyCharacteristicChanged returns SUCCESS even when CCCD is off on some
+    // stacks, but the peer never receives bytes -> track readiness explicitly.
+    private val notifyReadyClients = ConcurrentHashMap<String, Boolean>()
 
     private val gattServerCallback = object : BluetoothGattServerCallback() {
 
@@ -38,12 +42,13 @@ class GattServerManager(
             super.onConnectionStateChange(device, status, newState)
             val address = device.address
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                Log.d(TAG, "[GATT_SRV] Remote client connected: $address")
+                Log.d(TAG, "[GATT_SRV] Remote client connected: $address (awaiting CCCD for notify)")
                 connectedClients[address] = device
                 onClientConnectionChanged(device, true)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 Log.d(TAG, "[GATT_SRV] Remote client disconnected: $address")
                 connectedClients.remove(address)
+                notifyReadyClients.remove(address)
                 onClientConnectionChanged(device, false)
             }
         }
@@ -97,7 +102,12 @@ class GattServerManager(
                     Log.e(TAG, "[GATT_SRV] Error sending descriptor response: ${e.message}")
                 }
             }
-            Log.d(TAG, "[GATT_SRV] Descriptor write accepted from ${device.address}")
+            if (descriptor.uuid == BleConstants.CLIENT_CONFIG_DESCRIPTOR_UUID) {
+                notifyReadyClients[device.address] = true
+                Log.d(TAG, "[GATT_SRV] CCCD enabled by ${device.address} -> TX notify ready")
+            } else {
+                Log.d(TAG, "[GATT_SRV] Descriptor write accepted from ${device.address}")
+            }
         }
     }
 
@@ -172,10 +182,17 @@ class GattServerManager(
         val txChar = service.getCharacteristic(BleConstants.CHAR_TX_UUID) ?: return false
 
         val rawBytes = PacketSerializer.serialize(packet)
+        if (notifyReadyClients[clientAddress] != true) {
+            Log.w(TAG, "[GATT_SRV] Notify to $clientAddress without CCCD enabled (${rawBytes.size}B) - peer may not receive")
+        } else {
+            Log.d(TAG, "[GATT_SRV] Notify ${rawBytes.size}B type=${packet.header.type} id=${packet.header.messageId} to $clientAddress")
+        }
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val status = server.notifyCharacteristicChanged(device, txChar, false, rawBytes)
-                status == BluetoothStatusCodes.SUCCESS
+                val ok = status == BluetoothStatusCodes.SUCCESS
+                if (!ok) Log.w(TAG, "[GATT_SRV] notifyCharacteristicChanged failed status=$status to $clientAddress")
+                ok
             } else {
                 @Suppress("DEPRECATION")
                 txChar.value = rawBytes
@@ -190,6 +207,10 @@ class GattServerManager(
 
     fun isClientConnected(clientAddress: String): Boolean {
         return connectedClients.containsKey(clientAddress)
+    }
+
+    fun isNotificationReady(clientAddress: String): Boolean {
+        return connectedClients.containsKey(clientAddress) && notifyReadyClients[clientAddress] == true
     }
 
     fun getConnectedClients(): Set<String> {
@@ -207,6 +228,7 @@ class GattServerManager(
         }
         gattServer = null
         connectedClients.clear()
+        notifyReadyClients.clear()
         Log.d(TAG, "[GATT_SRV] GATT server closed")
     }
 }

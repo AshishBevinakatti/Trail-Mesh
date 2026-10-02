@@ -23,6 +23,9 @@ class StoreAndForwardEngine(
     companion object {
         private const val TAG = "StoreAndForwardEngine"
         const val CHECK_INTERVAL_MS = 15_000L // 15 seconds
+        // SENDING/FORWARDED means radio accepted but no E2E ACK yet. Give the
+        // ACK time to travel before resending to avoid duplicate storms.
+        const val ACK_WAIT_TIMEOUT_MS = 30_000L
     }
 
     private var retryJob: Job? = null
@@ -56,10 +59,24 @@ class StoreAndForwardEngine(
                 continue
             }
 
-            // Check if route exists to destination
+            // SENDING/FORWARDED: wait for E2E ACK before resending.
+            // Direct-peer messages use peerManager lookup, not BFS graph, so
+            // check direct reachability first (matches MessageForwarder logic).
+            if (message.status == MessageStatus.SENDING || message.status == MessageStatus.FORWARDED) {
+                val ageMs = System.currentTimeMillis() - message.createdAt
+                if (ageMs < ACK_WAIT_TIMEOUT_MS) {
+                    Log.d(TAG, "[STORE_FWD] ${message.messageId} awaiting E2E ACK (${ageMs}ms < ${ACK_WAIT_TIMEOUT_MS}ms), skipping")
+                    continue
+                }
+                Log.d(TAG, "[STORE_FWD] ${message.messageId} no E2E ACK after ${ageMs}ms, resending (attempt ${message.retryCount + 1})")
+            }
+
+            // Check if route exists to destination (or direct peer reachable)
+            val directPeer = try { messageForwarder.peerManager.getPeer(message.destinationId) } catch (e: Exception) { null }
+            val directReachable = directPeer?.bluetoothAddress != null
             val route = BfsRouter.findShortestRoute(graph, localNodeId, message.destinationId)
-            if (route != null) {
-                Log.d(TAG, "[STORE_FWD] Route available for ${message.destinationId}. Retrying transmission (Attempt ${message.retryCount + 1})...")
+            if (route != null || directReachable) {
+                Log.d(TAG, "[STORE_FWD] Path available for ${message.destinationId} (direct=$directReachable, route=$route). Retrying transmission (Attempt ${message.retryCount + 1})...")
                 messageRepository.updateMessageStatus(message.messageId, MessageStatus.RETRYING, retryIncrement = true)
 
                 messageForwarder.sendOutgoingMessage(message) { newStatus ->

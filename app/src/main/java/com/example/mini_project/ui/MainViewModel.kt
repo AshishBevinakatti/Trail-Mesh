@@ -428,10 +428,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun handleIncomingMeshPacket(packet: MeshPacket, senderAddress: String) {
         // 1. Verify CRC-32 checksum integrity
-        if (!packet.isChecksumValid()) return
+        if (!packet.isChecksumValid()) {
+            android.util.Log.w("MainViewModel", "[RX] CORRUPTED from $senderAddress, dropping")
+            return
+        }
 
         // 2. Process via message forwarder for loop prevention, multi-hop relay or local delivery
         val result = messageForwarder.processIncomingPacket(packet, senderAddress)
+
+        // ACKs only update the original message status inside the forwarder;
+        // refresh the UI list so SENDING -> DELIVERED flips promptly.
+        if (packet.header.type == MessageType.ACK) {
+            _messages.value = messageRepository.getAllMessages()
+            return
+        }
 
         if (result == ForwardingResult.DELIVERED_LOCALLY) {
             when (packet.header.type) {

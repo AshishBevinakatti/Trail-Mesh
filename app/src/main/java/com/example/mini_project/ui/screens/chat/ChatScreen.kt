@@ -83,6 +83,11 @@ fun ChatScreen(
     val targetPeerAddr = targetPeer?.bluetoothAddress
     val peerName = targetPeer?.displayName ?: if (trimmedTargetId == Message.BROADCAST_DESTINATION) "Trek Broadcast" else "Hiker $trimmedTargetId"
 
+    // Normalized comparison: BLE padding/case can differ ("TM-ABC" vs "tm-abc ").
+    // Fall back to prefix match for legacy truncated IDs.
+    fun norm(id: String) = id.trim().uppercase()
+    val normTarget = norm(trimmedTargetId)
+    val normPeerId = norm(targetPeerId)
     val chatMessages = allMessages.filter { msg ->
         if (trimmedTargetId == Message.BROADCAST_DESTINATION) {
             msg.isBroadcast
@@ -90,12 +95,12 @@ fun ChatScreen(
             val dest = msg.destinationId.trim()
             val sender = msg.senderId.trim()
             val matchesTarget = { id: String ->
+                val n = norm(id)
+                n == normTarget || n == normPeerId ||
+                n.startsWith(normTarget) || normTarget.startsWith(n) ||
+                n.startsWith(normPeerId) || normPeerId.startsWith(n) ||
                 id.equals(trimmedTargetId, ignoreCase = true) ||
-                id.startsWith(trimmedTargetId, ignoreCase = true) ||
-                trimmedTargetId.startsWith(id, ignoreCase = true) ||
                 id.equals(targetPeerId, ignoreCase = true) ||
-                id.startsWith(targetPeerId, ignoreCase = true) ||
-                targetPeerId.startsWith(id, ignoreCase = true) ||
                 (targetPeerAddr != null && id.equals(targetPeerAddr, ignoreCase = true))
             }
             (msg.isOutgoing && matchesTarget(dest)) || (!msg.isOutgoing && matchesTarget(sender))

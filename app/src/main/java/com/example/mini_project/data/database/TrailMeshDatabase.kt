@@ -358,10 +358,13 @@ class TrailMeshDatabase private constructor(context: Context) :
 
         override fun getPendingRetryMessages(maxRetries: Int): List<MessageEntity> {
             val list = mutableListOf<MessageEntity>()
+            // QUEUED/RETRYING: no route or GATT failed. SENDING/FORWARDED: radio
+            // accepted but no E2E ACK yet -> retry after timeout (filtered by age
+            // in StoreAndForwardEngine to avoid instant duplicate storms).
             val cursor = readableDatabase.query(
                 "messages",
                 null,
-                "(status = 'QUEUED' OR status = 'RETRYING') AND retryCount < ?",
+                "(status = 'QUEUED' OR status = 'RETRYING' OR status = 'SENDING' OR status = 'FORWARDED') AND retryCount < ?",
                 arrayOf(maxRetries.toString()),
                 null,
                 null,
