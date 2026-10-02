@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -267,11 +268,14 @@ fun ChatScreen(
             }
         }
 
-        // Input Bar (Screen 8 design)
+        // Input Bar (Screen 8 design). imePadding keeps it above the keyboard
+        // under edge-to-edge + adjustResize; without it the keyboard covers
+        // the text field and send button.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color.White)
+                .imePadding()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

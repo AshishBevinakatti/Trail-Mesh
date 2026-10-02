@@ -15,9 +15,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
@@ -144,9 +144,12 @@ fun SosScreen(
             }
         }
 
+        // Whole page scrolls: on small screens the beacon + cards + alert
+        // list overflow, and the inner alert list can't nest a LazyColumn.
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -365,13 +368,13 @@ fun SosScreen(
                 }
             }
 
-            // Active SOS List (if any)
+            // Active SOS List (if any) — plain Column since the page scrolls
             if (activeSosList.isNotEmpty()) {
-                LazyColumn(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(activeSosList) { sosMsg ->
+                    activeSosList.forEach { sosMsg ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = TrailMeshShapes.CardMedium,
