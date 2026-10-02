@@ -236,6 +236,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // Last broadcast fan-out size, observed by the SOS screen ("pulse reached N").
+    private val _lastBroadcastReach = MutableStateFlow(-1)
+    val lastBroadcastReach: StateFlow<Int> = _lastBroadcastReach.asStateFlow()
+
     fun broadcastPacket(packet: MeshPacket) {
         // Fan out to ALL known peers with a BT address (connected + discovered),
         // not just GATT-connected ones. Discovered peers sit in DISCONNECTED until
@@ -245,6 +249,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val targets = (peerManager.getConnectedPeers() + peerManager.getAllPeers())
             .mapNotNull { it.bluetoothAddress }
             .distinct()
+        _lastBroadcastReach.value = targets.size
         if (targets.isEmpty()) {
             android.util.Log.w("MainViewModel", "[BC] broadcast ${packet.header.type}: no known peers with BT address, dropping ${packet.header.messageId}")
             return
@@ -395,6 +400,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         messageRepository.saveMessage(msg)
         _messages.value = messageRepository.getAllMessages()
 
+        messageForwarder.sendOutgoingMessage(msg) { _ ->
+            _messages.value = messageRepository.getAllMessages()
+        }
+    }
+
+    /** Manual resend from tapping a stuck/failed bubble: fresh retry budget. */
+    fun resendMessage(messageId: String) {
+        val msg = messageRepository.resetMessageForRetry(messageId) ?: return
+        _messages.value = messageRepository.getAllMessages()
         messageForwarder.sendOutgoingMessage(msg) { _ ->
             _messages.value = messageRepository.getAllMessages()
         }

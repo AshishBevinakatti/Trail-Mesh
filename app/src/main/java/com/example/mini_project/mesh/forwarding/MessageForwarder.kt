@@ -193,18 +193,6 @@ class MessageForwarder(
             return ForwardingResult.DELIVERED_LOCALLY
         }
 
-        // 3. Loop prevention & duplicate filter (data packets only)
-        if (!duplicateFilter.markSeen(packet.header.messageId)) {
-            Log.d(TAG, "[FWD] Duplicate packet suppressed: ${packet.header.messageId} type=${packet.header.type}")
-            return ForwardingResult.DUPLICATE
-        }
-
-        // 4. TTL check
-        if (packet.header.ttl <= 0) {
-            Log.w(TAG, "[FWD] Dropping packet ${packet.header.messageId}: TTL exhausted")
-            return ForwardingResult.TTL_EXPIRED
-        }
-
         val destination = packet.header.destinationId.trim()
         val sourceNorm = packet.header.sourceId.trim()
         val localTrimmed = localNodeId.trim()
@@ -215,6 +203,34 @@ class MessageForwarder(
                 destNorm.startsWith(localNorm) ||
                 localNorm.startsWith(destNorm) ||
                 destination == Message.BROADCAST_DESTINATION
+
+        // 3. Loop prevention & duplicate filter (data packets only).
+        // Idempotent receipts: a duplicate of a message we already delivered means
+        // our original E2E ACK was lost (link flap) and the sender is retrying —
+        // so re-send the ACK instead of silently dropping. This is what finally
+        // flips the sender's hourglass to double-tick.
+        if (!duplicateFilter.markSeen(packet.header.messageId)) {
+            if (isForMe && (packet.header.type == MessageType.TEXT || packet.header.type == MessageType.SOS) &&
+                destination != Message.BROADCAST_DESTINATION
+            ) {
+                val alreadySaved = try {
+                    messageRepository.getMessage(packet.header.messageId.toString())
+                } catch (e: Exception) { null }
+                if (alreadySaved != null) {
+                    Log.d(TAG, "[FWD] Re-ACKing duplicate ${packet.header.messageId} to '$sourceNorm' (orig ACK lost)")
+                    sendDeliveryAck(packet.header.sourceId, packet.header.messageId, packet.header.trekId)
+                }
+            } else {
+                Log.d(TAG, "[FWD] Duplicate packet suppressed: ${packet.header.messageId} type=${packet.header.type}")
+            }
+            return ForwardingResult.DUPLICATE
+        }
+
+        // 4. TTL check
+        if (packet.header.ttl <= 0) {
+            Log.w(TAG, "[FWD] Dropping packet ${packet.header.messageId}: TTL exhausted")
+            return ForwardingResult.TTL_EXPIRED
+        }
         if (!isForMe) {
             Log.d(TAG, "[FWD] Not for me: dest='$destination' local='$localTrimmed' src='$sourceNorm' -> will relay")
         }
@@ -316,21 +332,30 @@ class MessageForwarder(
         val directAddress = directPeer?.bluetoothAddress
             ?: if (BluetoothAdapter.checkBluetoothAddress(destinationId)) destinationId else null
 
-        if (directAddress != null) {
-            bleManager?.sendPacket(directAddress, ackPacket) { ok ->
-                Log.d(TAG, "[FWD] E2E ACK $messageId -> $destinationId via direct $directAddress: gattOk=$ok")
-            }
-        } else {
+        // Second attempt via the alternate GATT path: BleManager prefers client
+        // write, so if direct fails, retry explicitly through the server-notify
+        // path when the peer is also connected there (covers link flaps where
+        // one direction of the link is stale).
+        fun sendViaRelayFallback() {
             val route = BfsRouter.findShortestRoute(graph, localNodeId, destinationId)
             val nextHop = route?.nextHopAfter(localNodeId)?.let { peerManager.getPeer(it) }
             val nextHopAddress = nextHop?.bluetoothAddress
-            if (nextHopAddress != null) {
+            if (nextHopAddress != null && nextHopAddress != directAddress) {
                 bleManager?.sendPacket(nextHopAddress, ackPacket) { ok ->
-                    Log.d(TAG, "[FWD] E2E ACK $messageId -> $destinationId via relay $nextHopAddress: gattOk=$ok")
+                    Log.d(TAG, "[FWD] E2E ACK retry $messageId -> $destinationId via $nextHopAddress: gattOk=$ok")
                 }
-            } else {
+            } else if (nextHopAddress == null) {
                 Log.w(TAG, "[FWD] No path for E2E ACK $messageId -> $destinationId, dropping ACK")
             }
+        }
+
+        if (directAddress != null) {
+            bleManager?.sendPacket(directAddress, ackPacket) { ok ->
+                Log.d(TAG, "[FWD] E2E ACK $messageId -> $destinationId via direct $directAddress: gattOk=$ok")
+                if (!ok) sendViaRelayFallback()
+            } ?: sendViaRelayFallback()
+        } else {
+            sendViaRelayFallback()
         }
     }
 

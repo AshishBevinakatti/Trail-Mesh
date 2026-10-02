@@ -383,6 +383,13 @@ class TrailMeshDatabase private constructor(context: Context) :
             writableDatabase.execSQL(sql, arrayOf(status, messageId))
         }
 
+        override fun resetMessageForRetry(messageId: String) {
+            writableDatabase.execSQL(
+                "UPDATE messages SET status = 'QUEUED', retryCount = 0 WHERE messageId = ?",
+                arrayOf(messageId)
+            )
+        }
+
         override fun deleteMessage(messageId: String) {
             writableDatabase.delete("messages", "messageId = ?", arrayOf(messageId))
         }

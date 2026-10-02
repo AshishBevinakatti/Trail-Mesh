@@ -83,6 +83,14 @@ open class MessageRepository(private val database: TrailMeshDatabase? = null) {
         database?.messageDao?.updateMessageStatus(messageId, status.name, retryIncrement)
     }
 
+    /** Manual resend: back to QUEUED with a fresh retry budget, keeping position. */
+    open fun resetMessageForRetry(messageId: String): Message? {
+        val current = getMessage(messageId) ?: return null
+        if (!current.isOutgoing) return null
+        database?.messageDao?.resetMessageForRetry(messageId)
+        return current.copy(status = MessageStatus.QUEUED, retryCount = 0)
+    }
+
     open fun recordHopAck(messageId: String, relayId: String, receiverId: String) {
         database?.withTransaction {
             database.acknowledgementDao.insert(

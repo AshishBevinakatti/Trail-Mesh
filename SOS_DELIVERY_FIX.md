@@ -81,6 +81,14 @@ Fix:
   Debug with:
   `adb logcat | grep -E "BC|SOS|GATT_CLI|STORE_FWD"`.
 
+## Follow-up: Sender Reach Feedback (2026-10-02 evening)
+
+Broadcast has no ACKs by design, so "SOS not delivered" was invisible to
+the sender. `broadcastPacket()` now publishes each fan-out size to
+`lastBroadcastReach`, and the SOS screen shows "pulse fanned out to N
+hiker(s), repeats every 20s" (or "reached nobody — no hikers in range").
+Same-ID repeat pulses are kept deliberately (dedup, no alarm spam).
+
 ## Built Artifacts (gitignored, rebuild locally)
 
 - `app/build/outputs/apk/debug/app-debug.apk`

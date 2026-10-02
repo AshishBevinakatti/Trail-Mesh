@@ -256,7 +256,14 @@ fun ChatScreen(
             }
 
             items(chatMessages) { message ->
-                ShowcaseMessageBubble(message = message)
+                val canResend = message.isOutgoing && (message.status == MessageStatus.QUEUED ||
+                    message.status == MessageStatus.SENDING ||
+                    message.status == MessageStatus.RETRYING ||
+                    message.status == MessageStatus.FAILED)
+                ShowcaseMessageBubble(
+                    message = message,
+                    onResend = if (canResend) ({ viewModel.resendMessage(message.messageId) }) else null
+                )
             }
         }
 
@@ -328,7 +335,7 @@ fun ChatScreen(
 }
 
 @Composable
-private fun ShowcaseMessageBubble(message: Message) {
+private fun ShowcaseMessageBubble(message: Message, onResend: (() -> Unit)? = null) {
     val isOutgoing = message.isOutgoing
     val alignment = if (isOutgoing) Alignment.End else Alignment.Start
 
@@ -353,6 +360,7 @@ private fun ShowcaseMessageBubble(message: Message) {
                         bottomEnd = if (isOutgoing) 4.dp else 18.dp
                     )
                 )
+                .then(if (onResend != null) Modifier.clickable { onResend() } else Modifier)
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Column {
@@ -388,16 +396,16 @@ private fun ShowcaseMessageBubble(message: Message) {
                             MessageStatus.FORWARDED -> {
                                 Text("• Relayed", fontSize = 10.sp, color = metaColor)
                             }
-                            MessageStatus.QUEUED, MessageStatus.SENDING -> {
+                            MessageStatus.QUEUED, MessageStatus.SENDING, MessageStatus.RETRYING -> {
                                 Icon(
                                     imageVector = Icons.Default.HourglassTop,
-                                    contentDescription = "Queued",
+                                    contentDescription = "Sending",
                                     tint = metaColor,
                                     modifier = Modifier.size(12.dp)
                                 )
                             }
                             MessageStatus.FAILED -> {
-                                Text("• Failed", fontSize = 10.sp, color = TrailMeshColors.EmergencyRed)
+                                Text("• Failed — tap to resend", fontSize = 10.sp, color = TrailMeshColors.EmergencyRed)
                             }
                             else -> {}
                         }

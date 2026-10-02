@@ -98,3 +98,34 @@ messages, but neither phone ever displayed the other side's messages
 
 - `app/build/outputs/apk/debug/app-debug.apk`
 - `app/build/outputs/apk/release/app-release.apk`
+
+## Follow-up: Inconsistent Ticks + Tap-to-Resend (2026-10-02 evening)
+
+Symptom (field test, 2 phones): messages arrived both ways, but only one
+bubble ever flipped to double-tick — the rest stuck on hourglass for hours,
+and some bubbles showed no icon at all.
+
+Causes:
+
+1. E2E ACK is a single best-effort shot whose result is ignored. The link
+   flapped mid-test (header went `1 hop` → `Multi-hop`), so lost ACKs stayed
+   lost. Worse, the sender's store-forward DATA retries were then dropped by
+   the receiver as `DUPLICATE` *without re-ACKing* — permanently stuck.
+2. `RETRYING` rendered no icon (`else -> {}` branch) — blank bubbles.
+3. No manual recovery for long-stuck messages.
+
+Fix:
+
+- `MessageForwarder.processIncomingPacket`: on `DUPLICATE` of an already-saved
+  unicast TEXT/SOS, re-send the E2E ACK (idempotent). This closes the loop:
+  any sender retry after a lost ACK now flips the tick.
+- `sendDeliveryAck`: on direct-path failure, falls back to the BFS next hop
+  (when different), with result logging.
+- `ChatScreen.ShowcaseMessageBubble`: `RETRYING` shows the hourglass;
+  `FAILED` reads "tap to resend"; outgoing stuck bubbles are tappable.
+- Manual resend path: `MessageDao.resetMessageForRetry()` +
+  `MessageRepository.resetMessageForRetry()` (back to `QUEUED`, fresh
+  retry budget, keeps position) + `MainViewModel.resendMessage()`.
+- `SOS_DELIVERY_FIX.md`: SOS sender now sees pulse fan-out
+  (`lastBroadcastReach`, "reached N hikers"), since broadcast has no ACKs
+  by design.

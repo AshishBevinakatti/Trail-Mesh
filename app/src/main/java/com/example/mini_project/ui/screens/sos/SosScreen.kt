@@ -230,6 +230,21 @@ fun SosScreen(
                 )
             }
 
+            // Last-pulse reach feedback: broadcast has no ACKs by design, so show
+            // how many hikers the pulse was actually fanned out to.
+            val lastReach by viewModel.lastBroadcastReach.collectAsState()
+            if (lastReach >= 0) {
+                Text(
+                    text = if (lastReach > 0) "Last SOS pulse fanned out to $lastReach hiker(s). Repeats every 20s until cancelled."
+                    else "Last SOS pulse reached nobody — no hikers in range.",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (lastReach > 0) TrailMeshColors.NatureGreenLight else TrailMeshColors.EmergencyRedBright,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
             // Location Card (Screen 10 design)
             Card(
                 modifier = Modifier.fillMaxWidth(),

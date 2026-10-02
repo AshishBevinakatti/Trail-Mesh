@@ -34,6 +34,7 @@ interface MessageDao {
     fun getQueuedMessages(): List<MessageEntity>
     fun getPendingRetryMessages(maxRetries: Int): List<MessageEntity>
     fun updateMessageStatus(messageId: String, status: String, retryIncrement: Boolean = false)
+    fun resetMessageForRetry(messageId: String)
     fun deleteMessage(messageId: String)
 }
 
