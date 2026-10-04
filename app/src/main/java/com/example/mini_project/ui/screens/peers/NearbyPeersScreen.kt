@@ -72,7 +72,7 @@ fun NearbyPeersScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(TrailMeshColors.BackgroundPrimary)
+            .background(TrailMeshColors.CreamPrimary)
     ) {
         // Top App Bar
         TrailMeshTopBar(
@@ -90,7 +90,7 @@ fun NearbyPeersScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(TrailMeshColors.SurfaceDark, shape = RoundedCornerShape(14.dp))
+                    .background(Color.White, shape = RoundedCornerShape(14.dp))
                     .padding(4.dp)
             ) {
                 Box(
@@ -108,7 +108,7 @@ fun NearbyPeersScreen(
                         text = "Radar View",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (isRadarView) TrailMeshColors.MintDarkText else TrailMeshColors.TextSecondary
+                        color = if (isRadarView) TrailMeshColors.MintDarkText else Color(0xFF5A7578)
                     )
                 }
 
@@ -127,7 +127,7 @@ fun NearbyPeersScreen(
                         text = "List View",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (!isRadarView) TrailMeshColors.MintDarkText else TrailMeshColors.TextSecondary
+                        color = if (!isRadarView) TrailMeshColors.MintDarkText else Color(0xFF5A7578)
                     )
                 }
             }
@@ -158,7 +158,7 @@ fun NearbyPeersScreen(
                             Icon(
                                 imageVector = Icons.Default.Radar,
                                 contentDescription = null,
-                                tint = TrailMeshColors.TextMuted,
+                                tint = Color(0xFF8A9A9B),
                                 modifier = Modifier.size(48.dp)
                             )
                             Spacer(modifier = Modifier.height(12.dp))
@@ -166,13 +166,13 @@ fun NearbyPeersScreen(
                                 text = "No Hikers Detected",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 16.sp,
-                                color = TrailMeshColors.TextPrimary
+                                color = TrailMeshColors.TextDark
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = "Companions will appear when within Bluetooth range (~30m).",
                                 fontSize = 12.sp,
-                                color = TrailMeshColors.TextMuted
+                                color = Color(0xFF8A9A9B)
                             )
                         }
                     }
@@ -196,8 +196,8 @@ fun NearbyPeersScreen(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = TrailMeshShapes.CardMedium,
-                colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceCard),
-                border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
             ) {
                 Row(
                     modifier = Modifier
@@ -226,12 +226,12 @@ fun NearbyPeersScreen(
                             text = "${peers.size} hikers in range",
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp,
-                            color = TrailMeshColors.TextPrimary
+                            color = TrailMeshColors.TextDark
                         )
                         Text(
                             text = if (isScanning) "Updating via Bluetooth Low Energy..." else "Radio Standby",
                             fontSize = 12.sp,
-                            color = TrailMeshColors.TextSecondary
+                            color = Color(0xFF5A7578)
                         )
                     }
                 }
@@ -257,7 +257,7 @@ private fun RadarVisualizer(
             for (i in 1..ringCount) {
                 val r = maxRadius * (i.toFloat() / ringCount)
                 drawCircle(
-                    color = TrailMeshColors.BorderSubtle.copy(alpha = 0.6f),
+                    color = Color(0xFF9DB8BC).copy(alpha = 0.8f),
                     radius = r,
                     center = center,
                     style = Stroke(width = 1.5f, pathEffect = if (i == 2) dashEffect else null)
@@ -266,13 +266,13 @@ private fun RadarVisualizer(
 
             // Crosshair lines
             drawLine(
-                color = TrailMeshColors.BorderSubtle.copy(alpha = 0.35f),
+                color = Color(0xFF9DB8BC).copy(alpha = 0.5f),
                 start = Offset(center.x - maxRadius, center.y),
                 end = Offset(center.x + maxRadius, center.y),
                 strokeWidth = 1f
             )
             drawLine(
-                color = TrailMeshColors.BorderSubtle.copy(alpha = 0.35f),
+                color = Color(0xFF9DB8BC).copy(alpha = 0.5f),
                 start = Offset(center.x, center.y - maxRadius),
                 end = Offset(center.x, center.y + maxRadius),
                 strokeWidth = 1f
@@ -330,15 +330,15 @@ private fun RadarVisualizer(
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
-                                .background(TrailMeshColors.SurfaceCard, CircleShape)
-                                .border(1.5.dp, TrailMeshColors.MintSoft, CircleShape),
+                                .background(TrailMeshColors.MintSoft, CircleShape)
+                                .border(1.5.dp, TrailMeshColors.NatureGreenPrimary, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = peer.displayName.take(1).uppercase(),
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp,
-                                color = TrailMeshColors.MintSoft
+                                color = TrailMeshColors.NatureGreenPrimary
                             )
                         }
                         Spacer(modifier = Modifier.height(2.dp))
@@ -346,7 +346,7 @@ private fun RadarVisualizer(
                             text = peer.displayName,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = TrailMeshColors.TextPrimary
+                            color = TrailMeshColors.TextDark
                         )
                         Text(
                             text = distLabel,
@@ -370,8 +370,8 @@ private fun HikerRadarListRow(
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = TrailMeshShapes.CardMedium,
-        colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
     ) {
         Row(
             modifier = Modifier
@@ -382,15 +382,15 @@ private fun HikerRadarListRow(
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .background(TrailMeshColors.SurfaceDark, CircleShape)
-                    .border(1.dp, TrailMeshColors.BorderSubtle, CircleShape),
+                    .background(TrailMeshColors.MintSoft, CircleShape)
+                    .border(1.dp, Color(0xFFE2E8F0), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = peer.displayName.take(1).uppercase(),
                     fontWeight = FontWeight.Bold,
                     fontSize = 17.sp,
-                    color = TrailMeshColors.MintSoft
+                    color = TrailMeshColors.NatureGreenPrimary
                 )
             }
 
@@ -401,7 +401,7 @@ private fun HikerRadarListRow(
                     text = peer.displayName,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
-                    color = TrailMeshColors.TextPrimary
+                    color = TrailMeshColors.TextDark
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -420,7 +420,7 @@ private fun HikerRadarListRow(
                     Text(
                         text = "${peer.rssi} dBm • $linkType",
                         fontSize = 11.sp,
-                        color = TrailMeshColors.TextSecondary
+                        color = Color(0xFF5A7578)
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))
@@ -430,8 +430,8 @@ private fun HikerRadarListRow(
             FilledTonalIconButton(
                 onClick = onRoute,
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = TrailMeshColors.SurfaceDark,
-                    contentColor = TrailMeshColors.TextPrimary
+                    containerColor = TrailMeshColors.CreamPrimary,
+                    contentColor = TrailMeshColors.TextDark
                 )
             ) {
                 Icon(

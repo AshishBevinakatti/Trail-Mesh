@@ -137,7 +137,7 @@ fun NotificationsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(TrailMeshColors.BackgroundPrimary)
+            .background(TrailMeshColors.CreamPrimary)
     ) {
         // Top App Bar
         TrailMeshTopBar(
@@ -155,7 +155,7 @@ fun NotificationsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(TrailMeshColors.SurfaceDark, shape = RoundedCornerShape(14.dp))
+                    .background(Color.White, shape = RoundedCornerShape(14.dp))
                     .padding(4.dp)
             ) {
                 listOf("ALL" to "All", "MESSAGES" to "Messages", "SYSTEM" to "System").forEach { (key, label) ->
@@ -175,7 +175,7 @@ fun NotificationsScreen(
                             text = label,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isSelected) TrailMeshColors.MintDarkText else TrailMeshColors.TextSecondary
+                            color = if (isSelected) TrailMeshColors.MintDarkText else Color(0xFF5A7578)
                         )
                     }
                 }
@@ -185,8 +185,8 @@ fun NotificationsScreen(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = TrailMeshShapes.CardMedium,
-                    colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceCard),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
                 ) {
                     Column(
                         modifier = Modifier
@@ -197,7 +197,7 @@ fun NotificationsScreen(
                         Icon(
                             imageVector = Icons.Default.NotificationsNone,
                             contentDescription = null,
-                            tint = TrailMeshColors.TextMuted,
+                            tint = Color(0xFF8A9A9B),
                             modifier = Modifier.size(46.dp)
                         )
                         Spacer(modifier = Modifier.height(12.dp))
@@ -205,13 +205,13 @@ fun NotificationsScreen(
                             text = "No Notifications",
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.sp,
-                            color = TrailMeshColors.TextPrimary
+                            color = TrailMeshColors.TextDark
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "SOS flares, incoming mesh messages, and companion discovery alerts will appear here in real time.",
                             fontSize = 12.sp,
-                            color = TrailMeshColors.TextSecondary,
+                            color = Color(0xFF5A7578),
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
                     }
@@ -223,8 +223,8 @@ fun NotificationsScreen(
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = TrailMeshShapes.CardMedium,
-                        colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceCard),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
                     ) {
                         Row(
                             modifier = Modifier
@@ -258,19 +258,19 @@ fun NotificationsScreen(
                                         text = item.title,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 15.sp,
-                                        color = TrailMeshColors.TextPrimary
+                                        color = TrailMeshColors.TextDark
                                     )
                                     Text(
                                         text = item.timestamp,
                                         fontSize = 11.sp,
-                                        color = TrailMeshColors.TextMuted
+                                        color = Color(0xFF8A9A9B)
                                     )
                                 }
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = item.message,
                                     fontSize = 12.sp,
-                                    color = TrailMeshColors.TextSecondary,
+                                    color = Color(0xFF5A7578),
                                     lineHeight = 17.sp
                                 )
                             }

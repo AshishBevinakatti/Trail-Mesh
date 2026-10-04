@@ -42,7 +42,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mini_project.ui.MainViewModel
-import com.example.mini_project.ui.components.MountainBanner
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.example.mini_project.R
 import com.example.mini_project.ui.components.TrailMeshTopBar
 import com.example.mini_project.domain.model.MessageType
 import com.example.mini_project.domain.model.TransferStatus
@@ -71,7 +74,7 @@ fun ProfileScreen(
                 Text(
                     text = "Edit Profile Name",
                     fontWeight = FontWeight.Bold,
-                    color = TrailMeshColors.TextPrimary
+                    color = TrailMeshColors.TextDark
                 )
             },
             text = {
@@ -81,10 +84,10 @@ fun ProfileScreen(
                     label = { Text("Trail Display Name") },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = TrailMeshColors.NatureGreenLight,
-                        unfocusedBorderColor = TrailMeshColors.BorderSubtle,
-                        focusedTextColor = TrailMeshColors.TextPrimary,
-                        unfocusedTextColor = TrailMeshColors.TextPrimary
+                        focusedBorderColor = TrailMeshColors.NatureGreenPrimary,
+                        unfocusedBorderColor = Color(0xFFE2E8F0),
+                        focusedTextColor = TrailMeshColors.TextDark,
+                        unfocusedTextColor = TrailMeshColors.TextDark
                     )
                 )
             },
@@ -103,7 +106,7 @@ fun ProfileScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showEditDialog = false }) {
-                    Text("Cancel", color = TrailMeshColors.TextSecondary)
+                    Text("Cancel", color = Color(0xFF5A7578))
                 }
             }
         )
@@ -112,7 +115,7 @@ fun ProfileScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(TrailMeshColors.BackgroundPrimary)
+            .background(TrailMeshColors.CreamPrimary)
     ) {
         // Top App Bar
         TrailMeshTopBar(
@@ -134,15 +137,22 @@ fun ProfileScreen(
                 colors = CardDefaults.cardColors(containerColor = Color.Transparent),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                MountainBanner(height = 130.dp, sunsetStyle = true)
+                Image(
+                    painter = painterResource(id = R.drawable.bg_profile),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(130.dp)
+                )
             }
 
             // Avatar & Name Card
             Box(
                 modifier = Modifier
                     .size(76.dp)
-                    .background(TrailMeshColors.SurfaceCard, CircleShape)
-                    .border(2.dp, TrailMeshColors.MintSoft, CircleShape)
+                    .background(TrailMeshColors.MintSoft, CircleShape)
+                    .border(2.dp, TrailMeshColors.NatureGreenPrimary, CircleShape)
                     .clickable {
                         editNameInput = localDisplayName
                         showEditDialog = true
@@ -153,7 +163,7 @@ fun ProfileScreen(
                     text = localDisplayName.take(1).uppercase(),
                     fontWeight = FontWeight.Bold,
                     fontSize = 28.sp,
-                    color = TrailMeshColors.MintSoft
+                    color = TrailMeshColors.NatureGreenPrimary
                 )
             }
 
@@ -169,13 +179,13 @@ fun ProfileScreen(
                     text = localDisplayName,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
-                    color = TrailMeshColors.TextPrimary
+                    color = TrailMeshColors.TextDark
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Icon(
                     imageVector = Icons.Default.Edit,
                     contentDescription = "Edit Name",
-                    tint = TrailMeshColors.MintSoft,
+                    tint = TrailMeshColors.NatureGreenPrimary,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -183,7 +193,7 @@ fun ProfileScreen(
             Text(
                 text = "Trekker-${localNodeId.removePrefix("TM-").takeLast(3).uppercase()} • ${activeTrekName ?: "Solo Trekker"}",
                 fontSize = 13.sp,
-                color = TrailMeshColors.TextSecondary
+                color = Color(0xFF5A7578)
             )
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -277,8 +287,8 @@ private fun ProfileStatCard(
     Card(
         modifier = modifier,
         shape = TrailMeshShapes.CardMedium,
-        colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -287,14 +297,14 @@ private fun ProfileStatCard(
             Text(
                 text = title,
                 fontSize = 12.sp,
-                color = TrailMeshColors.TextSecondary
+                color = Color(0xFF5A7578)
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = value,
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
-                color = TrailMeshColors.TextPrimary
+                color = TrailMeshColors.TextDark
             )
         }
     }

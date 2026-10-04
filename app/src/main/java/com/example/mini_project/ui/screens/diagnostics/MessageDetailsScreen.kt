@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -61,7 +63,7 @@ fun MessageDetailsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(TrailMeshColors.BackgroundPrimary)
+            .background(TrailMeshColors.CreamPrimary)
     ) {
         // Top App Bar
         TrailMeshTopBar(
@@ -72,6 +74,7 @@ fun MessageDetailsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -120,7 +123,7 @@ fun MessageDetailsScreen(
                                     .size(44.dp)
                                     .background(
                                         if (message.status == MessageStatus.DELIVERED) TrailMeshColors.MintSoft
-                                        else if (message.status == MessageStatus.FAILED) TrailMeshColors.EmergencyBg
+                                        else if (message.status == MessageStatus.FAILED) Color(0xFFFDE8E8)
                                         else TrailMeshColors.SunriseWarm.copy(alpha = 0.2f),
                                         CircleShape
                                     ),

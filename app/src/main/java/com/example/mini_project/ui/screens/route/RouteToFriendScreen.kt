@@ -41,7 +41,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mini_project.domain.model.Route
 import com.example.mini_project.ui.MainViewModel
-import com.example.mini_project.ui.components.MountainBanner
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.example.mini_project.R
 import com.example.mini_project.ui.components.TrailMeshTopBar
 import com.example.mini_project.ui.theme.TrailMeshColors
 import com.example.mini_project.ui.theme.TrailMeshShapes
@@ -80,7 +85,7 @@ fun RouteToFriendScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(TrailMeshColors.BackgroundPrimary)
+            .background(TrailMeshColors.CreamPrimary)
     ) {
         // Top App Bar
         TrailMeshTopBar(
@@ -91,6 +96,7 @@ fun RouteToFriendScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -100,7 +106,14 @@ fun RouteToFriendScreen(
                 colors = CardDefaults.cardColors(containerColor = Color.Transparent),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                MountainBanner(height = 130.dp, sunsetStyle = false)
+                Image(
+                    painter = painterResource(id = R.drawable.bg_route),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(130.dp)
+                )
             }
 
             // Route Stepper Card (Cream/White Card matching Screen 11)

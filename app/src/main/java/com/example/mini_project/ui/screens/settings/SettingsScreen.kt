@@ -73,7 +73,7 @@ fun SettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(TrailMeshColors.BackgroundPrimary)
+            .background(TrailMeshColors.CreamPrimary)
     ) {
         // Top App Bar
         TrailMeshTopBar(
@@ -111,8 +111,8 @@ fun SettingsScreen(
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = TrailMeshColors.NatureGreenPrimary,
-                                uncheckedThumbColor = TrailMeshColors.TextMuted,
-                                uncheckedTrackColor = TrailMeshColors.SurfaceDark
+                                uncheckedThumbColor = Color(0xFF8A9A9B),
+                                uncheckedTrackColor = Color(0xFFE2E8F0)
                             )
                         )
                     }
@@ -124,7 +124,7 @@ fun SettingsScreen(
                 SettingsCardRow(
                     icon = Icons.Default.Person,
                     iconBg = TrailMeshColors.MountainBlue.copy(alpha = 0.2f),
-                    iconTint = TrailMeshColors.MountainBlueLight,
+                    iconTint = TrailMeshColors.MountainBlue,
                     title = "Trek Profile",
                     onClick = onOpenProfile
                 )
@@ -157,8 +157,8 @@ fun SettingsScreen(
             item {
                 SettingsCardRow(
                     icon = Icons.Default.SdStorage,
-                    iconBg = TrailMeshColors.SurfaceDark,
-                    iconTint = TrailMeshColors.MintLight,
+                    iconBg = TrailMeshColors.CreamPrimary,
+                    iconTint = TrailMeshColors.NatureGreenPrimary,
                     title = "Storage",
                     subtitleValue = "145 MB used",
                     onClick = {}
@@ -169,8 +169,8 @@ fun SettingsScreen(
             item {
                 SettingsCardRow(
                     icon = Icons.Default.Lock,
-                    iconBg = TrailMeshColors.SurfaceDark,
-                    iconTint = TrailMeshColors.MintLight,
+                    iconBg = TrailMeshColors.CreamPrimary,
+                    iconTint = TrailMeshColors.NatureGreenPrimary,
                     title = "Security",
                     subtitleValue = "Encrypted",
                     onClick = {}
@@ -181,8 +181,8 @@ fun SettingsScreen(
             item {
                 SettingsCardRow(
                     icon = Icons.Default.Palette,
-                    iconBg = TrailMeshColors.SurfaceDark,
-                    iconTint = TrailMeshColors.NatureGreenLight,
+                    iconBg = TrailMeshColors.MintSoft,
+                    iconTint = TrailMeshColors.NatureGreenPrimary,
                     title = "App Theme",
                     subtitleValue = "Forest",
                     onClick = {}
@@ -193,8 +193,8 @@ fun SettingsScreen(
             item {
                 SettingsCardRow(
                     icon = Icons.Default.Info,
-                    iconBg = TrailMeshColors.SurfaceDark,
-                    iconTint = TrailMeshColors.TextSecondary,
+                    iconBg = TrailMeshColors.CreamPrimary,
+                    iconTint = Color(0xFF5A7578),
                     title = "About TrailMesh",
                     onClick = onOpenAbout
                 )
@@ -218,8 +218,8 @@ private fun SettingsCardRow(
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
         shape = TrailMeshShapes.CardMedium,
-        colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
     ) {
         Row(
             modifier = Modifier
@@ -247,7 +247,7 @@ private fun SettingsCardRow(
                 text = title,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 15.sp,
-                color = TrailMeshColors.TextPrimary,
+                color = TrailMeshColors.TextDark,
                 modifier = Modifier.weight(1f)
             )
 
@@ -255,7 +255,7 @@ private fun SettingsCardRow(
                 Text(
                     text = subtitleValue,
                     fontSize = 13.sp,
-                    color = TrailMeshColors.TextSecondary,
+                    color = Color(0xFF5A7578),
                     modifier = Modifier.padding(end = 6.dp)
                 )
             }
@@ -266,7 +266,7 @@ private fun SettingsCardRow(
                 Icon(
                     imageVector = Icons.Default.ChevronRight,
                     contentDescription = null,
-                    tint = TrailMeshColors.TextMuted,
+                    tint = Color(0xFF8A9A9B),
                     modifier = Modifier.size(20.dp)
                 )
             }

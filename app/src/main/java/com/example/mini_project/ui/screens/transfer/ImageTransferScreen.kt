@@ -34,7 +34,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mini_project.ui.MainViewModel
-import com.example.mini_project.ui.components.MountainBanner
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.example.mini_project.R
 import com.example.mini_project.ui.components.TrailMeshTopBar
 import com.example.mini_project.ui.theme.TrailMeshColors
 import com.example.mini_project.ui.theme.TrailMeshShapes
@@ -52,7 +57,7 @@ fun ImageTransferScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(TrailMeshColors.BackgroundPrimary)
+            .background(TrailMeshColors.CreamPrimary)
     ) {
         // Top App Bar
         TrailMeshTopBar(
@@ -64,6 +69,7 @@ fun ImageTransferScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -73,18 +79,23 @@ fun ImageTransferScreen(
                     .fillMaxWidth()
                     .height(210.dp),
                 shape = TrailMeshShapes.CardLarge,
-                colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceCard),
-                border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
             ) {
-                MountainBanner(height = 210.dp, sunsetStyle = true)
+                Image(
+                    painter = painterResource(id = R.drawable.bg_image_share),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
 
             // Transfer Status Card (Dark teal card with progress)
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = TrailMeshShapes.CardLarge,
-                colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceCard),
-                border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
             ) {
                 Column(
                     modifier = Modifier.padding(18.dp),
@@ -112,12 +123,12 @@ fun ImageTransferScreen(
                                 text = "Compressing image...",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 16.sp,
-                                color = TrailMeshColors.TextPrimary
+                                color = TrailMeshColors.TextDark
                             )
                             Text(
                                 text = "Optimizing for BLE packet MTU",
                                 fontSize = 11.sp,
-                                color = TrailMeshColors.TextSecondary
+                                color = Color(0xFF5A7578)
                             )
                         }
                     }
@@ -127,17 +138,17 @@ fun ImageTransferScreen(
                     Text(
                         text = "Original: 3.2 MB",
                         fontSize = 13.sp,
-                        color = TrailMeshColors.TextSecondary
+                        color = Color(0xFF5A7578)
                     )
                     Text(
                         text = "Compressed: 612 KB",
                         fontSize = 13.sp,
-                        color = TrailMeshColors.TextSecondary
+                        color = Color(0xFF5A7578)
                     )
                     Text(
                         text = "Splitting into 8 chunks",
                         fontSize = 13.sp,
-                        color = TrailMeshColors.TextSecondary
+                        color = Color(0xFF5A7578)
                     )
 
                     Spacer(modifier = Modifier.height(4.dp))
@@ -146,7 +157,7 @@ fun ImageTransferScreen(
                         text = "4/8 chunks sent (50%)",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = TrailMeshColors.MintLight
+                        color = TrailMeshColors.NatureGreenPrimary
                     )
 
                     LinearProgressIndicator(
@@ -154,23 +165,23 @@ fun ImageTransferScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(8.dp),
-                        color = TrailMeshColors.NatureGreenLight,
-                        trackColor = TrailMeshColors.SurfaceDark
+                        color = TrailMeshColors.NatureGreenPrimary,
+                        trackColor = Color(0xFFE2E8F0)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.height(4.dp))
 
             // Cancel Button (Screen 9 design)
             Button(
                 onClick = onBackClick,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = TrailMeshColors.SurfaceDark,
-                    contentColor = TrailMeshColors.TextPrimary
+                    containerColor = Color.White,
+                    contentColor = TrailMeshColors.NatureGreenPrimary
                 ),
                 shape = TrailMeshShapes.ButtonPill,
-                border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle),
+                border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.NatureGreenPrimary),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)

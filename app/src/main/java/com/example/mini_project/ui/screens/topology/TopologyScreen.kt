@@ -1,6 +1,7 @@
 package com.example.mini_project.ui.screens.topology
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,9 +39,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.mini_project.R
 import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.components.TrailMeshTopBar
 import com.example.mini_project.ui.theme.TrailMeshColors
@@ -70,7 +74,7 @@ fun TopologyScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(TrailMeshColors.BackgroundPrimary)
+            .background(TrailMeshColors.CreamPrimary)
     ) {
         // Top App Bar
         TrailMeshTopBar(
@@ -82,6 +86,13 @@ fun TopologyScreen(
             modifier = Modifier
                 .fillMaxSize()
         ) {
+            // Topographic photo base under the mesh canvas
+            Image(
+                painter = painterResource(id = R.drawable.bg_map),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
             // Interactive Terrain & Mesh Map Canvas (Screen 7 design)
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
@@ -89,7 +100,7 @@ fun TopologyScreen(
 
                 // 1. Topographic map background contour curves
                 if (isMapMode) {
-                    val contourColor = Color(0xFF0F2D33).copy(alpha = 0.7f)
+                    val contourColor = Color.White.copy(alpha = 0.55f)
                     val strokeContour = Stroke(width = 1.5f)
 
                     // Draw topographic contour lines
@@ -113,7 +124,7 @@ fun TopologyScreen(
                         lineTo(w * 0.75f, h * 0.20f)
                         lineTo(w * 0.95f, h * 0.38f)
                     }
-                    drawPath(ridgePath, TrailMeshColors.BorderSubtle.copy(alpha = 0.3f), style = Stroke(width = 2f))
+                    drawPath(ridgePath, Color.White.copy(alpha = 0.65f), style = Stroke(width = 2f))
                 }
 
                 // 2. Compute dynamic node coordinates
@@ -179,7 +190,7 @@ fun TopologyScreen(
                     val pLast = nodePositions[peers.last().peerId]
                     if (pFirst != null && pLast != null) {
                         drawLine(
-                            color = TrailMeshColors.TextMuted,
+                            color = Color.White.copy(alpha = 0.85f),
                             start = Offset(pFirst.x * w, pFirst.y * h),
                             end = Offset(pLast.x * w, pLast.y * h),
                             strokeWidth = 2f,
@@ -239,7 +250,7 @@ fun TopologyScreen(
                 // Map vs Topology Toggle Pills
                 Row(
                     modifier = Modifier
-                        .background(TrailMeshColors.SurfaceDark.copy(alpha = 0.9f), shape = RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.92f), shape = RoundedCornerShape(14.dp))
                         .padding(4.dp)
                 ) {
                     Box(
@@ -256,7 +267,7 @@ fun TopologyScreen(
                             text = "Map",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isMapMode) TrailMeshColors.MintDarkText else TrailMeshColors.TextSecondary
+                            color = if (isMapMode) TrailMeshColors.MintDarkText else Color(0xFF5A7578)
                         )
                     }
 
@@ -274,7 +285,7 @@ fun TopologyScreen(
                             text = "Topology",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (!isMapMode) TrailMeshColors.MintDarkText else TrailMeshColors.TextSecondary
+                            color = if (!isMapMode) TrailMeshColors.MintDarkText else Color(0xFF5A7578)
                         )
                     }
                 }
@@ -283,8 +294,8 @@ fun TopologyScreen(
                 Card(
                     modifier = Modifier.width(140.dp),
                     shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceDark.copy(alpha = 0.92f)),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+                    colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.94f)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
                 ) {
                     Column(
                         modifier = Modifier.padding(10.dp),
@@ -293,7 +304,7 @@ fun TopologyScreen(
                         LegendRow(color = TrailMeshColors.MountainBlueLight, label = "You")
                         LegendRow(color = TrailMeshColors.NatureGreenLight, label = "Hiker")
                         LegendRow(color = TrailMeshColors.SunriseAmber, label = "Relay Link", isLine = true)
-                        LegendRow(color = TrailMeshColors.TextMuted, label = "Possible Route", isDotted = true)
+                        LegendRow(color = Color(0xFF8A9A9B), label = "Possible Route", isDotted = true)
                         LegendRow(color = TrailMeshColors.EmergencyRed, label = "Offline")
                     }
                 }
@@ -318,14 +329,14 @@ fun TopologyScreen(
                             Box(
                                 modifier = Modifier
                                     .size(44.dp)
-                                    .background(TrailMeshColors.SurfaceDark, CircleShape),
+                                    .background(TrailMeshColors.MintSoft, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = selectedPeer.displayName.take(1).uppercase(),
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 17.sp,
-                                    color = TrailMeshColors.MintSoft
+                                    color = TrailMeshColors.NatureGreenPrimary
                                 )
                             }
 
@@ -382,8 +393,8 @@ fun TopologyScreen(
                         .fillMaxWidth()
                         .padding(16.dp),
                     shape = TrailMeshShapes.CardMedium,
-                    colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceCard),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
                 ) {
                     Row(
                         modifier = Modifier.padding(16.dp),
@@ -392,7 +403,7 @@ fun TopologyScreen(
                         Icon(
                             imageVector = Icons.Default.Radar,
                             contentDescription = null,
-                            tint = TrailMeshColors.MintSoft,
+                            tint = TrailMeshColors.NatureGreenPrimary,
                             modifier = Modifier.size(24.dp)
                         )
                         Spacer(modifier = Modifier.width(12.dp))
@@ -401,7 +412,7 @@ fun TopologyScreen(
                                 text = "Scanning Mesh Topology",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
-                                color = TrailMeshColors.TextPrimary
+                                color = TrailMeshColors.TextDark
                             )
                             Text(
                                 text = "Nearby hikers and relay links will appear on the map as discovered.",
@@ -449,7 +460,7 @@ private fun LegendRow(
         Text(
             text = label,
             fontSize = 11.sp,
-            color = TrailMeshColors.TextPrimary
+            color = TrailMeshColors.TextDark
         )
     }
 }
