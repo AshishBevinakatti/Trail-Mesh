@@ -709,14 +709,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         try {
             val app = getApplication<Application>()
             val senderLabel = msg.senderName.ifBlank { msg.senderId }
-            val channelId = "trailmesh_chat"
+            // v2 channel: HIGH importance so the notification POPS over the
+            // screen (heads-up) instead of hiding in the shade. New id because
+            // Android never upgrades an already-created channel's importance.
+            val channelId = "trailmesh_chat_v2"
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                 app.getSystemService(android.app.NotificationManager::class.java)
                     ?.createNotificationChannel(
                         android.app.NotificationChannel(
                             channelId,
                             "Chat messages",
-                            android.app.NotificationManager.IMPORTANCE_DEFAULT
+                            android.app.NotificationManager.IMPORTANCE_HIGH
                         ).apply { description = "Incoming mesh chat messages" }
                     )
             }
@@ -737,7 +740,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .setContentTitle(senderLabel)
                 .setContentText(msg.payload)
                 .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(msg.payload))
-                .setPriority(androidx.core.app.NotificationCompat.PRIORITY_DEFAULT)
+                .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(androidx.core.app.NotificationCompat.DEFAULT_ALL)
                 .setCategory(androidx.core.app.NotificationCompat.CATEGORY_MESSAGE)
                 .setAutoCancel(true)
                 .setContentIntent(openChat)
