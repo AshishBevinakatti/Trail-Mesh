@@ -42,8 +42,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.example.mini_project.R
 import com.example.mini_project.ui.MainViewModel
-import com.example.mini_project.ui.components.MountainBanner
 import com.example.mini_project.ui.components.TrailMeshTopBar
 import com.example.mini_project.ui.theme.TrailMeshColors
 import com.example.mini_project.ui.theme.TrailMeshShapes
@@ -62,7 +65,7 @@ fun CreateTrekScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(TrailMeshColors.BackgroundPrimary)
+            .background(TrailMeshColors.CreamPrimary)
     ) {
         // Top App Bar
         TrailMeshTopBar(
@@ -77,21 +80,28 @@ fun CreateTrekScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Scenic Mountain Illustration Header
+            // Scenic photo header
             Card(
                 shape = TrailMeshShapes.CardLarge,
                 colors = CardDefaults.cardColors(containerColor = Color.Transparent),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                MountainBanner(height = 140.dp, sunsetStyle = false)
+                Image(
+                    painter = painterResource(id = R.drawable.bg_create_trek),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp)
+                )
             }
 
             // Input Form Card
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = TrailMeshShapes.CardLarge,
-                colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceCard),
-                border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
             ) {
                 Column(
                     modifier = Modifier.padding(18.dp),
@@ -103,7 +113,7 @@ fun CreateTrekScreen(
                             text = "Trek Name",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = TrailMeshColors.TextSecondary
+                            color = Color(0xFF5A7578)
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         OutlinedTextField(
@@ -112,16 +122,16 @@ fun CreateTrekScreen(
                                 trekName = it
                                 errorMessage = null
                             },
-                            placeholder = { Text("e.g. Kudremukh Trek", color = TrailMeshColors.TextMuted) },
+                            placeholder = { Text("e.g. Kudremukh Trek", color = Color(0xFF8A9A9B)) },
                             singleLine = true,
                             shape = TrailMeshShapes.CardSmall,
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = TrailMeshColors.NatureGreenLight,
-                                unfocusedBorderColor = TrailMeshColors.BorderSubtle,
-                                focusedTextColor = TrailMeshColors.TextPrimary,
-                                unfocusedTextColor = TrailMeshColors.TextPrimary,
-                                focusedContainerColor = TrailMeshColors.SurfaceDark,
-                                unfocusedContainerColor = TrailMeshColors.SurfaceDark
+                                focusedBorderColor = TrailMeshColors.NatureGreenPrimary,
+                                unfocusedBorderColor = Color(0xFFE2E8F0),
+                                focusedTextColor = TrailMeshColors.TextDark,
+                                unfocusedTextColor = TrailMeshColors.TextDark,
+                                focusedContainerColor = TrailMeshColors.CreamPrimary,
+                                unfocusedContainerColor = TrailMeshColors.CreamPrimary
                             ),
                             modifier = Modifier.fillMaxWidth(),
                             isError = errorMessage != null
@@ -134,22 +144,22 @@ fun CreateTrekScreen(
                             text = "Description (optional)",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = TrailMeshColors.TextSecondary
+                            color = Color(0xFF5A7578)
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         OutlinedTextField(
                             value = description,
                             onValueChange = { description = it },
-                            placeholder = { Text("e.g. Weekend trek group", color = TrailMeshColors.TextMuted) },
+                            placeholder = { Text("e.g. Weekend trek group", color = Color(0xFF8A9A9B)) },
                             singleLine = true,
                             shape = TrailMeshShapes.CardSmall,
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = TrailMeshColors.NatureGreenLight,
-                                unfocusedBorderColor = TrailMeshColors.BorderSubtle,
-                                focusedTextColor = TrailMeshColors.TextPrimary,
-                                unfocusedTextColor = TrailMeshColors.TextPrimary,
-                                focusedContainerColor = TrailMeshColors.SurfaceDark,
-                                unfocusedContainerColor = TrailMeshColors.SurfaceDark
+                                focusedBorderColor = TrailMeshColors.NatureGreenPrimary,
+                                unfocusedBorderColor = Color(0xFFE2E8F0),
+                                focusedTextColor = TrailMeshColors.TextDark,
+                                unfocusedTextColor = TrailMeshColors.TextDark,
+                                focusedContainerColor = TrailMeshColors.CreamPrimary,
+                                unfocusedContainerColor = TrailMeshColors.CreamPrimary
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -161,7 +171,7 @@ fun CreateTrekScreen(
                             text = "Privacy",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = TrailMeshColors.TextSecondary
+                            color = Color(0xFF5A7578)
                         )
                         Spacer(modifier = Modifier.height(8.dp))
 
@@ -171,12 +181,12 @@ fun CreateTrekScreen(
                                 .fillMaxWidth()
                                 .clickable { isInviteOnly = true }
                                 .background(
-                                    if (isInviteOnly) TrailMeshColors.SurfaceDark else Color.Transparent,
+                                    if (isInviteOnly) TrailMeshColors.MintSoft else Color.Transparent,
                                     shape = TrailMeshShapes.CardSmall
                                 )
                                 .border(
                                     1.dp,
-                                    if (isInviteOnly) TrailMeshColors.NatureGreenPrimary else TrailMeshColors.BorderSubtle,
+                                    if (isInviteOnly) TrailMeshColors.NatureGreenPrimary else Color(0xFFE2E8F0),
                                     shape = TrailMeshShapes.CardSmall
                                 )
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -185,7 +195,7 @@ fun CreateTrekScreen(
                             Icon(
                                 imageVector = Icons.Default.Lock,
                                 contentDescription = null,
-                                tint = if (isInviteOnly) TrailMeshColors.MintLight else TrailMeshColors.TextMuted,
+                                tint = if (isInviteOnly) TrailMeshColors.NatureGreenPrimary else Color(0xFF8A9A9B),
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
@@ -193,14 +203,14 @@ fun CreateTrekScreen(
                                 text = "Invite only",
                                 fontSize = 14.sp,
                                 fontWeight = if (isInviteOnly) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isInviteOnly) TrailMeshColors.TextPrimary else TrailMeshColors.TextSecondary,
+                                color = if (isInviteOnly) TrailMeshColors.TextDark else Color(0xFF5A7578),
                                 modifier = Modifier.weight(1f)
                             )
                             if (isInviteOnly) {
                                 Icon(
                                     imageVector = Icons.Default.CheckCircle,
                                     contentDescription = "Selected",
-                                    tint = TrailMeshColors.NatureGreenLight,
+                                    tint = TrailMeshColors.NatureGreenPrimary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -214,12 +224,12 @@ fun CreateTrekScreen(
                                 .fillMaxWidth()
                                 .clickable { isInviteOnly = false }
                                 .background(
-                                    if (!isInviteOnly) TrailMeshColors.SurfaceDark else Color.Transparent,
+                                    if (!isInviteOnly) TrailMeshColors.MintSoft else Color.Transparent,
                                     shape = TrailMeshShapes.CardSmall
                                 )
                                 .border(
                                     1.dp,
-                                    if (!isInviteOnly) TrailMeshColors.NatureGreenPrimary else TrailMeshColors.BorderSubtle,
+                                    if (!isInviteOnly) TrailMeshColors.NatureGreenPrimary else Color(0xFFE2E8F0),
                                     shape = TrailMeshShapes.CardSmall
                                 )
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -228,7 +238,7 @@ fun CreateTrekScreen(
                             Icon(
                                 imageVector = Icons.Default.Public,
                                 contentDescription = null,
-                                tint = if (!isInviteOnly) TrailMeshColors.MintLight else TrailMeshColors.TextMuted,
+                                tint = if (!isInviteOnly) TrailMeshColors.NatureGreenPrimary else Color(0xFF8A9A9B),
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
@@ -236,14 +246,14 @@ fun CreateTrekScreen(
                                 text = "Open to nearby hikers",
                                 fontSize = 14.sp,
                                 fontWeight = if (!isInviteOnly) FontWeight.Bold else FontWeight.Normal,
-                                color = if (!isInviteOnly) TrailMeshColors.TextPrimary else TrailMeshColors.TextSecondary,
+                                color = if (!isInviteOnly) TrailMeshColors.TextDark else Color(0xFF5A7578),
                                 modifier = Modifier.weight(1f)
                             )
                             if (!isInviteOnly) {
                                 Icon(
                                     imageVector = Icons.Default.CheckCircle,
                                     contentDescription = "Selected",
-                                    tint = TrailMeshColors.NatureGreenLight,
+                                    tint = TrailMeshColors.NatureGreenPrimary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }

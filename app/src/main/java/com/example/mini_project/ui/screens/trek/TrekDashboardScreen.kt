@@ -80,14 +80,14 @@ fun TrekDashboardScreen(
                 Text(
                     text = "Leave Trek Group?",
                     fontWeight = FontWeight.Bold,
-                    color = TrailMeshColors.TextPrimary
+                    color = TrailMeshColors.TextDark
                 )
             },
             text = {
                 Text(
                     text = "Leaving this group will disconnect your mesh routing from these members until you join the group code again.",
                     fontSize = 13.sp,
-                    color = TrailMeshColors.TextSecondary
+                    color = Color(0xFF5A7578)
                 )
             },
             confirmButton = {
@@ -104,7 +104,7 @@ fun TrekDashboardScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showLeaveDialog = false }) {
-                    Text("Cancel", color = TrailMeshColors.TextSecondary)
+                    Text("Cancel", color = Color(0xFF5A7578))
                 }
             }
         )
@@ -117,7 +117,7 @@ fun TrekDashboardScreen(
                 Text(
                     text = "Invite Companion to Trek",
                     fontWeight = FontWeight.Bold,
-                    color = TrailMeshColors.TextPrimary
+                    color = TrailMeshColors.TextDark
                 )
             },
             text = {
@@ -126,12 +126,13 @@ fun TrekDashboardScreen(
                         Text(
                             text = "Share this Group ID with nearby companions:",
                             fontSize = 13.sp,
-                            color = TrailMeshColors.TextSecondary
+                            color = Color(0xFF5A7578)
                         )
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(TrailMeshColors.SurfaceDark, RoundedCornerShape(10.dp))
+                                .background(Color.White, RoundedCornerShape(10.dp))
+                                .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(10.dp))
                                 .padding(14.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -139,20 +140,20 @@ fun TrekDashboardScreen(
                                 text = activeTrekId ?: "",
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = TrailMeshColors.MintLight,
+                                color = TrailMeshColors.NatureGreenPrimary,
                                 letterSpacing = 2.sp
                             )
                         }
                         Text(
                             text = "They should enter this code in their 'Join Trek' screen.",
                             fontSize = 11.sp,
-                            color = TrailMeshColors.TextMuted
+                            color = Color(0xFF8A9A9B)
                         )
                     } else {
                         Text(
                             text = "You are not currently in a trek group. Create a new trek from Home to generate an invite code.",
                             fontSize = 13.sp,
-                            color = TrailMeshColors.TextSecondary
+                            color = Color(0xFF5A7578)
                         )
                     }
                 }
@@ -171,7 +172,7 @@ fun TrekDashboardScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(TrailMeshColors.BackgroundPrimary)
+            .background(TrailMeshColors.CreamPrimary)
     ) {
         // Top App Bar
         TrailMeshTopBar(
@@ -203,14 +204,14 @@ fun TrekDashboardScreen(
                 Box(
                     modifier = Modifier
                         .size(52.dp)
-                        .background(TrailMeshColors.SurfaceCard, CircleShape)
-                        .border(1.5.dp, TrailMeshColors.MintSoft, CircleShape),
+                        .background(Color.White, CircleShape)
+                        .border(1.5.dp, TrailMeshColors.NatureGreenPrimary, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Terrain,
                         contentDescription = null,
-                        tint = TrailMeshColors.MintSoft,
+                        tint = TrailMeshColors.NatureGreenPrimary,
                         modifier = Modifier.size(28.dp)
                     )
                 }
@@ -222,13 +223,13 @@ fun TrekDashboardScreen(
                         text = trekTitle,
                         fontWeight = FontWeight.Bold,
                         fontSize = 20.sp,
-                        color = TrailMeshColors.TextPrimary
+                        color = TrailMeshColors.TextDark
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = if (activeTrekId != null) "$totalCount members • Active" else "Solo Trekker • Offline",
                         fontSize = 13.sp,
-                        color = if (activeTrekId != null) TrailMeshColors.NatureGreenLight else TrailMeshColors.TextMuted,
+                        color = if (activeTrekId != null) TrailMeshColors.NatureGreenPrimary else Color(0xFF8A9A9B),
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -238,7 +239,7 @@ fun TrekDashboardScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(TrailMeshColors.SurfaceDark, shape = RoundedCornerShape(14.dp))
+                    .background(Color.White, shape = RoundedCornerShape(14.dp))
                     .padding(4.dp)
             ) {
                 // Tab 0: Members
@@ -257,7 +258,7 @@ fun TrekDashboardScreen(
                         text = "Members",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (selectedTab == 0) TrailMeshColors.MintDarkText else TrailMeshColors.TextSecondary
+                        color = if (selectedTab == 0) TrailMeshColors.MintDarkText else Color(0xFF5A7578)
                     )
                 }
 
@@ -277,7 +278,7 @@ fun TrekDashboardScreen(
                         text = "Invites",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (selectedTab == 1) TrailMeshColors.MintDarkText else TrailMeshColors.TextSecondary
+                        color = if (selectedTab == 1) TrailMeshColors.MintDarkText else Color(0xFF5A7578)
                     )
                 }
             }
@@ -304,8 +305,8 @@ fun TrekDashboardScreen(
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = TrailMeshShapes.CardMedium,
-                                colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceDark),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+                                colors = CardDefaults.cardColors(containerColor = Color.White),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
                             ) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
@@ -315,13 +316,13 @@ fun TrekDashboardScreen(
                                         text = "No other members joined yet",
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = TrailMeshColors.TextPrimary
+                                        color = TrailMeshColors.TextDark
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
                                         text = "Share the trek ID using the Invite button below so companions can link to your mesh.",
                                         fontSize = 12.sp,
-                                        color = TrailMeshColors.TextSecondary,
+                                        color = Color(0xFF5A7578),
                                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                     )
                                 }
@@ -355,8 +356,8 @@ fun TrekDashboardScreen(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .background(TrailMeshColors.SurfaceCard, TrailMeshShapes.CardLarge)
-                        .border(1.dp, TrailMeshColors.BorderSubtle, TrailMeshShapes.CardLarge)
+                        .background(Color.White, TrailMeshShapes.CardLarge)
+                        .border(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f), TrailMeshShapes.CardLarge)
                         .padding(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
@@ -364,7 +365,7 @@ fun TrekDashboardScreen(
                     Icon(
                         imageVector = Icons.Default.QrCodeScanner,
                         contentDescription = null,
-                        tint = TrailMeshColors.MintSoft,
+                        tint = TrailMeshColors.NatureGreenPrimary,
                         modifier = Modifier.size(54.dp)
                     )
                     Spacer(modifier = Modifier.height(14.dp))
@@ -372,14 +373,14 @@ fun TrekDashboardScreen(
                         text = if (activeTrekId != null) "Group Invite Code" else "No Active Trek Group",
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp,
-                        color = TrailMeshColors.TextPrimary
+                        color = TrailMeshColors.TextDark
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = if (activeTrekId != null) activeTrekId ?: "" else "Create a trek to generate an invite code for companions.",
                         fontSize = if (activeTrekId != null) 22.sp else 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = TrailMeshColors.MintLight,
+                        color = TrailMeshColors.NatureGreenPrimary,
                         letterSpacing = 2.sp
                     )
                 }
@@ -428,8 +429,8 @@ private fun MemberCardRow(
             .fillMaxWidth()
             .clickable { onClick() },
         shape = TrailMeshShapes.CardMedium,
-        colors = CardDefaults.cardColors(containerColor = TrailMeshColors.SurfaceCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.BorderSubtle)
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
     ) {
         Row(
             modifier = Modifier
@@ -441,15 +442,15 @@ private fun MemberCardRow(
             Box(
                 modifier = Modifier
                     .size(42.dp)
-                    .background(TrailMeshColors.SurfaceDark, CircleShape)
-                    .border(1.dp, TrailMeshColors.BorderSubtle, CircleShape),
+                    .background(TrailMeshColors.MintSoft, CircleShape)
+                    .border(1.dp, Color(0xFFE2E8F0), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = name.take(1).uppercase(),
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp,
-                    color = TrailMeshColors.MintSoft
+                    color = TrailMeshColors.NatureGreenPrimary
                 )
             }
 
@@ -460,12 +461,12 @@ private fun MemberCardRow(
                     text = name,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
-                    color = TrailMeshColors.TextPrimary
+                    color = TrailMeshColors.TextDark
                 )
                 Text(
                     text = roleSubtitle,
                     fontSize = 11.sp,
-                    color = TrailMeshColors.TextMuted
+                    color = Color(0xFF8A9A9B)
                 )
             }
 

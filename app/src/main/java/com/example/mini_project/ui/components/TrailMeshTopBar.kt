@@ -46,9 +46,9 @@ fun TrailMeshTopBar(
 ) {
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = TrailMeshColors.BackgroundPrimary,
-            titleContentColor = TrailMeshColors.TextPrimary,
-            navigationIconContentColor = TrailMeshColors.TextPrimary
+            containerColor = Color.White,
+            titleContentColor = TrailMeshColors.TextDark,
+            navigationIconContentColor = TrailMeshColors.TextDark
         ),
         navigationIcon = {
             if (onBackClick != null) {
@@ -56,7 +56,7 @@ fun TrailMeshTopBar(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
-                        tint = TrailMeshColors.TextPrimary
+                        tint = TrailMeshColors.TextDark
                     )
                 }
             } else {
@@ -71,13 +71,13 @@ fun TrailMeshTopBar(
                     text = title,
                     fontWeight = FontWeight.Bold,
                     fontSize = 18.sp,
-                    color = TrailMeshColors.TextPrimary
+                    color = TrailMeshColors.TextDark
                 )
                 if (subtitle != null) {
                     Text(
                         text = subtitle,
                         fontSize = 11.sp,
-                        color = TrailMeshColors.TextSecondary,
+                        color = Color(0xFF5A7578),
                         letterSpacing = 0.5.sp
                     )
                 }

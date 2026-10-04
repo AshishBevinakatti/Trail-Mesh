@@ -44,7 +44,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mini_project.ui.MainViewModel
-import com.example.mini_project.ui.components.MountainBanner
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.example.mini_project.R
 import com.example.mini_project.ui.components.TrailMeshTopBar
 import com.example.mini_project.ui.theme.TrailMeshColors
 import com.example.mini_project.ui.theme.TrailMeshShapes
@@ -64,7 +67,7 @@ fun JoinTrekScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(TrailMeshColors.BackgroundPrimary)
+            .background(TrailMeshColors.CreamPrimary)
     ) {
         // Top App Bar
         TrailMeshTopBar(
@@ -85,7 +88,14 @@ fun JoinTrekScreen(
                 colors = CardDefaults.cardColors(containerColor = Color.Transparent),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                MountainBanner(height = 130.dp, sunsetStyle = false)
+                Image(
+                    painter = painterResource(id = R.drawable.bg_join_trek),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(130.dp)
+                )
             }
 
             // Input Section: Enter Trek ID
@@ -94,7 +104,7 @@ fun JoinTrekScreen(
                     text = "Enter a Trek ID or scan QR",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = TrailMeshColors.TextSecondary
+                    color = Color(0xFF5A7578)
                 )
                 Spacer(modifier = Modifier.height(6.dp))
 
@@ -109,19 +119,19 @@ fun JoinTrekScreen(
                             Icon(
                                 imageVector = Icons.Default.QrCode,
                                 contentDescription = "Scan QR",
-                                tint = TrailMeshColors.MintLight
+                                tint = TrailMeshColors.NatureGreenPrimary
                             )
                         }
                     },
                     singleLine = true,
                     shape = TrailMeshShapes.CardMedium,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = TrailMeshColors.NatureGreenLight,
-                        unfocusedBorderColor = TrailMeshColors.BorderSubtle,
-                        focusedTextColor = TrailMeshColors.TextPrimary,
-                        unfocusedTextColor = TrailMeshColors.TextPrimary,
-                        focusedContainerColor = TrailMeshColors.SurfaceCard,
-                        unfocusedContainerColor = TrailMeshColors.SurfaceCard
+                        focusedBorderColor = TrailMeshColors.NatureGreenPrimary,
+                        unfocusedBorderColor = Color(0xFFE2E8F0),
+                        focusedTextColor = TrailMeshColors.TextDark,
+                        unfocusedTextColor = TrailMeshColors.TextDark,
+                        focusedContainerColor = Color.White,
+                        unfocusedContainerColor = Color.White
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -135,15 +145,15 @@ fun JoinTrekScreen(
                 Text(
                     text = "Or scan QR code",
                     fontSize = 12.sp,
-                    color = TrailMeshColors.TextMuted
+                    color = Color(0xFF8A9A9B)
                 )
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Box(
                     modifier = Modifier
                         .size(110.dp)
-                        .background(TrailMeshColors.SurfaceDark, shape = TrailMeshShapes.CardMedium)
-                        .border(1.5.dp, TrailMeshColors.BorderSubtle, shape = TrailMeshShapes.CardMedium)
+                        .background(Color.White, shape = TrailMeshShapes.CardMedium)
+                        .border(1.5.dp, Color(0xFFE2E8F0), shape = TrailMeshShapes.CardMedium)
                         .clickable { /* Tap to scan action */ },
                     contentAlignment = Alignment.Center
                 ) {
@@ -151,7 +161,7 @@ fun JoinTrekScreen(
                         Icon(
                             imageVector = Icons.Default.QrCodeScanner,
                             contentDescription = "QR Scanner",
-                            tint = TrailMeshColors.NatureGreenLight,
+                            tint = TrailMeshColors.NatureGreenPrimary,
                             modifier = Modifier.size(38.dp)
                         )
                         Spacer(modifier = Modifier.height(6.dp))
@@ -159,7 +169,7 @@ fun JoinTrekScreen(
                             text = "Tap to scan",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
-                            color = TrailMeshColors.TextSecondary
+                            color = Color(0xFF5A7578)
                         )
                     }
                 }
@@ -186,7 +196,7 @@ fun JoinTrekScreen(
                         Box(
                             modifier = Modifier
                                 .size(46.dp)
-                                .background(TrailMeshColors.SurfaceDark, CircleShape),
+                                .background(TrailMeshColors.MintSoft, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
