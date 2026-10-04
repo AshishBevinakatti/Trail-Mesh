@@ -332,8 +332,11 @@ fun TrekDashboardScreen(
                     // Other Trek Members from actual peer list
                     items(trekMembers) { member ->
                         val secondsAgo = (System.currentTimeMillis() - member.lastSeen) / 1000
+                        // Gossip-fresh far peers are reachable via relay even though
+                        // never directly seen: label by routability, not beacon age.
                         val (statusLabel, statusColor) = when {
                             member.isDirectlyConnected -> "Online" to TrailMeshColors.StatusOnline
+                            viewModel.peerManager.isGossipFresh(member.peerId) -> "Relayed" to TrailMeshColors.StatusRelay
                             secondsAgo < 180L -> "Away • ${secondsAgo / 60} min" to TrailMeshColors.StatusAway
                             else -> "Offline • ${secondsAgo / 60} min" to TrailMeshColors.StatusOffline
                         }

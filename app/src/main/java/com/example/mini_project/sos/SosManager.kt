@@ -60,6 +60,12 @@ class SosManager(
     private var broadcastRepeatJob: Job? = null
     private var currentAlertText: String = ""
 
+    /**
+     * Optional E2E protection for SOS payloads (trek passkey). Relays forward
+     * opaque bytes; only the final destination decrypts. Null = plaintext.
+     */
+    var payloadEncrypt: ((ByteArray) -> ByteArray)? = null
+
     // Optional listener for triggering audible alarm or vibration
     var onEmergencyAlertReceived: ((DistressAlert) -> Unit)? = null
 
@@ -157,10 +163,18 @@ class SosManager(
     /**
      * Process an incoming mesh packet that may be an SOS or SOS resolution.
      */
+    /** Optional E2E reveal for incoming SOS payloads; null result = keep raw. */
+    var payloadDecrypt: ((ByteArray) -> ByteArray?)? = null
+
     fun handleIncomingSosPacket(packet: MeshPacket, senderDisplayName: String? = null): DistressAlert? {
         if (packet.header.type != MessageType.SOS) return null
 
-        val payloadStr = String(packet.payload, StandardCharsets.UTF_8)
+        val raw = try {
+            payloadDecrypt?.invoke(packet.payload) ?: packet.payload
+        } catch (e: Exception) {
+            packet.payload
+        }
+        val payloadStr = String(raw, StandardCharsets.UTF_8)
         val isResolved = payloadStr.startsWith(RESOLVED_PREFIX)
 
         val alert = DistressAlert(
@@ -197,7 +211,12 @@ class SosManager(
         alertText: String,
         isResolved: Boolean
     ): MeshPacket {
-        val payloadBytes = alertText.toByteArray(StandardCharsets.UTF_8)
+        val raw = alertText.toByteArray(StandardCharsets.UTF_8)
+        val payloadBytes = try {
+            payloadEncrypt?.invoke(raw) ?: raw
+        } catch (e: Exception) {
+            raw
+        }
         val msgUuid = try {
             UUID.fromString(alertId)
         } catch (e: Exception) {

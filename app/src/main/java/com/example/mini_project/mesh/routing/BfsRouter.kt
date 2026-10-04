@@ -9,7 +9,8 @@ object BfsRouter {
     fun findShortestRoute(
         graph: TopologyGraph,
         source: String,
-        destination: String
+        destination: String,
+        ignoreFirstHopTo: String? = null
     ): Route? {
         if (source.isBlank() || destination.isBlank()) return null
 
@@ -23,9 +24,12 @@ object BfsRouter {
             )
         }
 
-        // Direct edge optimization
+        // Direct edge optimization (skipped when the caller distrusts it)
         val directNeighbors = graph.getNeighbors(source)
-        if (destination in directNeighbors) {
+        val directIgnored = ignoreFirstHopTo != null &&
+            directNeighbors.any { it.equals(ignoreFirstHopTo, ignoreCase = true) } &&
+            destination.equals(ignoreFirstHopTo, ignoreCase = true)
+        if (!directIgnored && destination in directNeighbors) {
             return Route.direct(source, destination)
         }
 
@@ -49,6 +53,12 @@ object BfsRouter {
 
             val neighbors = graph.getNeighbors(current)
             for (neighbor in neighbors) {
+                // Stale-direct trap: the source may still list a far peer heard
+                // via beacons (beacon range > GATT range). Skipping that first
+                // hop forces discovery of a real relay path (e.g. A->B->C).
+                if (current == source && ignoreFirstHopTo != null &&
+                    neighbor.equals(ignoreFirstHopTo, ignoreCase = true)
+                ) continue
                 if (neighbor !in visited) {
                     visited.add(neighbor)
                     predecessorMap[neighbor] = current

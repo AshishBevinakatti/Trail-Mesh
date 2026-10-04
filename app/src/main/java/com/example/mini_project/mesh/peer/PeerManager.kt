@@ -25,8 +25,13 @@ class PeerManager(
         const val PEER_ALIVE_TIMEOUT_MS = 30_000L   // 30 seconds considered alive
         const val PEER_DISCONNECT_TIMEOUT_MS = 45_000L // 45 seconds mark disconnected
         const val PEER_PURGE_TIMEOUT_MS = 120_000L   // 2 minutes prune from cache
+        const val GOSSIP_FRESHNESS_MS = 5 * 60_000L // gossip-learned entries stay 5 min
         private const val RSSI_SMOOTHING_FACTOR = 0.3f // EWMA alpha
     }
+
+    // Far peers learned via neighbor gossip (never beaconed directly).
+    // Kept address-less and DISCONNECTED; refreshed by each gossip round.
+    private val gossipSeen = ConcurrentHashMap<String, Long>()
 
     private val peerMap = ConcurrentHashMap<String, Peer>()
 
@@ -117,6 +122,35 @@ class PeerManager(
         Log.d(TAG, "[PEER] Connection state updated for $peerId: $state")
     }
 
+    /**
+     * Record a far peer reported by a neighbor's gossip. Creates an
+     * address-less DISCONNECTED entry so the node stays addressable for
+     * relay routing. Deliberately does NOT fire onPeerDiscovered (that would
+     * add a false direct edge) and does NOT touch lastSeen-based liveness.
+     */
+    fun noteGossipedPeer(peerId: String, displayName: String?, trekId: String?) {
+        val id = peerId.trim()
+        if (id.isBlank() || isSelfNode(id)) return
+        gossipSeen[id] = System.currentTimeMillis()
+        val existing = peerMap[id]
+        if (existing == null) {
+            peerMap[id] = Peer(
+                peerId = id,
+                displayName = displayName?.takeIf { it.isNotBlank() } ?: "Trekker-$id",
+                trekId = trekId,
+                connectionState = ConnectionState.DISCONNECTED,
+                lastSeen = System.currentTimeMillis()
+            )
+            publishPeers()
+            Log.d(TAG, "[PEER] Gossiped far peer noted: $id")
+        }
+    }
+
+    fun isGossipFresh(peerId: String): Boolean {
+        val seen = gossipSeen[peerId.trim()] ?: return false
+        return System.currentTimeMillis() - seen < GOSSIP_FRESHNESS_MS
+    }
+
     fun updatePeerDisplayName(peerId: String, newName: String) {
         val trimmed = newName.trim()
         if (trimmed.isBlank()) return
@@ -169,9 +203,10 @@ class PeerManager(
             val peer = entry.value
             val elapsed = now - peer.lastSeen
 
-            if (elapsed > PEER_PURGE_TIMEOUT_MS) {
+            if (elapsed > PEER_PURGE_TIMEOUT_MS && !isGossipFresh(peer.peerId)) {
                 Log.d(TAG, "[PEER] Pruning dead peer ${peer.peerId} (not seen for ${elapsed / 1000}s)")
                 iterator.remove()
+                gossipSeen.remove(peer.peerId)
                 changed = true
                 onPeerLost?.invoke(peer.peerId)
             } else if (elapsed > PEER_DISCONNECT_TIMEOUT_MS && peer.connectionState == ConnectionState.CONNECTED) {
@@ -203,6 +238,7 @@ class PeerManager(
 
     fun clear() {
         peerMap.clear()
+        gossipSeen.clear()
         publishPeers()
     }
 

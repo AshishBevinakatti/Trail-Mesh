@@ -12,8 +12,10 @@ import com.example.mini_project.domain.model.PacketPriority
 import com.example.mini_project.mesh.peer.PeerManager
 import com.example.mini_project.mesh.routing.BfsRouter
 import com.example.mini_project.mesh.topology.TopologyGraph
+import com.example.mini_project.security.CryptoManager
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 enum class ForwardingResult {
     DELIVERED_LOCALLY,
@@ -39,6 +41,47 @@ class MessageForwarder(
         const val ACK_HOP_PREFIX = "HOP_ACK:"
         // Legacy payload from older builds that reused the data UUID for ACK
         private const val LEGACY_E2E_PAYLOAD = "E2E_DELIVERED"
+        // Beacon range exceeds GATT range: after a direct-write failure the
+        // "direct" edge is distrusted for this long so traffic relays instead.
+        const val DIRECT_COOLDOWN_MS = 60_000L
+    }
+
+    /** Trek crypto supplied by the ViewModel (null = plaintext, e.g. tests). */
+    var cryptoProvider: (() -> CryptoManager?)? = null
+
+    private val directCooldownUntil = ConcurrentHashMap<String, Long>()
+
+    private fun isDirectCoolingDown(peerKey: String): Boolean =
+        (directCooldownUntil[peerKey.trim()] ?: 0L) > System.currentTimeMillis()
+
+    private fun noteDirectFailure(peerKey: String) {
+        directCooldownUntil[peerKey.trim()] = System.currentTimeMillis() + DIRECT_COOLDOWN_MS
+        Log.d(TAG, "[FWD] Direct link to '$peerKey' cooling down for ${DIRECT_COOLDOWN_MS / 1000}s")
+    }
+
+    /**
+     * End-to-end protection: TEXT/SOS payloads are encrypted with the trek
+     * passkey when one is set. Relays forward opaque bytes and never decrypt —
+     * only the final destination reveals the plaintext. Control packets
+     * (ACK/PEER_INFO/...) stay plaintext so routing keeps working.
+     */
+    private fun protectForSend(message: Message, raw: ByteArray): ByteArray {
+        if (message.type != MessageType.TEXT && message.type != MessageType.SOS) return raw
+        return try {
+            cryptoProvider?.invoke()?.takeIf { it.isEncryptionEnabled }?.encrypt(raw) ?: raw
+        } catch (e: Exception) {
+            Log.w(TAG, "[FWD] Encrypt failed, sending plaintext: ${e.message}")
+            raw
+        }
+    }
+
+    private fun revealOnDelivery(type: MessageType, raw: ByteArray): ByteArray {
+        if (type != MessageType.TEXT && type != MessageType.SOS) return raw
+        return try {
+            cryptoProvider?.invoke()?.decrypt(raw) ?: raw
+        } catch (e: Exception) {
+            raw
+        }
     }
 
     var onMessageDeliveredLocally: ((Message) -> Unit)? = null
@@ -63,7 +106,7 @@ class MessageForwarder(
                 trekId = message.trekId,
                 ttl = message.ttl,
                 priority = message.priority,
-                payload = message.payload.toByteArray(StandardCharsets.UTF_8)
+                payload = protectForSend(message, message.payload.toByteArray(StandardCharsets.UTF_8))
             )
 
             val targets = (peerManager.getConnectedPeers() + peerManager.getAllPeers())
@@ -91,7 +134,11 @@ class MessageForwarder(
         val directAddress = directPeer?.bluetoothAddress
             ?: if (BluetoothAdapter.checkBluetoothAddress(destinationId)) destinationId else null
 
-        if (directAddress != null) {
+        // Stale-beacon trap: a far peer heard via beacons looks "direct" but
+        // GATT cannot reach it (beacon range > GATT range). If direct writes to
+        // this destination recently failed, skip straight to relay.
+        val destKey = (directPeer?.peerId ?: destinationId).trim()
+        if (directAddress != null && !isDirectCoolingDown(destKey)) {
             // Direct Link Available (or can connect on-demand via GATT)
             val packet = MeshPacket.create(
                 type = message.type,
@@ -101,7 +148,7 @@ class MessageForwarder(
                 trekId = message.trekId,
                 ttl = message.ttl,
                 priority = message.priority,
-                payload = message.payload.toByteArray(StandardCharsets.UTF_8)
+                payload = protectForSend(message, message.payload.toByteArray(StandardCharsets.UTF_8))
             )
 
             updateStatus(message.messageId, MessageStatus.SENDING)
@@ -111,51 +158,74 @@ class MessageForwarder(
                 // GATT write success only means the radio accepted the bytes.
                 // True DELIVERED comes later via E2E ACK from the destination.
                 // Keep SENDING so Store-and-Forward retries until ACK or timeout.
-                val finalStatus = if (success) MessageStatus.SENDING else MessageStatus.RETRYING
-                updateStatus(message.messageId, finalStatus)
-                Log.d(TAG, "[FWD] Direct GATT result ${message.messageId} -> $directAddress: gattOk=$success, dbStatus=$finalStatus (awaiting E2E ACK)")
-                onComplete(finalStatus)
+                if (success) {
+                    updateStatus(message.messageId, MessageStatus.SENDING)
+                    Log.d(TAG, "[FWD] Direct GATT result ${message.messageId} -> $directAddress: gattOk=true (awaiting E2E ACK)")
+                    onComplete(MessageStatus.SENDING)
+                } else {
+                    // Direct failed: cool the edge down and relay around it.
+                    noteDirectFailure(destKey)
+                    Log.d(TAG, "[FWD] Direct GATT to $directAddress failed, falling back to relay")
+                    if (!sendViaRelay(message, messageIdUuid, excludeFirstHopTo = destKey, onComplete)) {
+                        updateStatus(message.messageId, MessageStatus.RETRYING)
+                        onComplete(MessageStatus.RETRYING)
+                    }
+                }
             } ?: run {
                 updateStatus(message.messageId, MessageStatus.QUEUED)
                 onComplete(MessageStatus.QUEUED)
             }
         } else {
-            // Multi-Hop Path Resolution
-            val route = BfsRouter.findShortestRoute(graph, localNodeId, destinationId)
-            if (route != null) {
-                val nextHopId = route.nextHopAfter(localNodeId)
-                val nextHopPeer = nextHopId?.let { peerManager.getPeer(it) }
-                val nextHopAddress = nextHopPeer?.bluetoothAddress
-
-                if (nextHopAddress != null) {
-                    val packet = MeshPacket.create(
-                        type = message.type,
-                        messageId = messageIdUuid,
-                        sourceId = localNodeId,
-                        destinationId = destinationId,
-                        trekId = message.trekId,
-                        ttl = message.ttl,
-                        priority = message.priority,
-                        payload = message.payload.toByteArray(StandardCharsets.UTF_8)
-                    )
-
-                    updateStatus(message.messageId, MessageStatus.SENDING)
-                    bleManager?.sendPacket(nextHopAddress, packet) { success ->
-                        val finalStatus = if (success) MessageStatus.FORWARDED else MessageStatus.RETRYING
-                        updateStatus(message.messageId, finalStatus)
-                        onComplete(finalStatus)
-                    }
-                } else {
-                    updateStatus(message.messageId, MessageStatus.QUEUED)
-                    onComplete(MessageStatus.QUEUED)
-                }
-            } else {
+            // No known address, or direct is cooling down: relay (possibly
+            // excluding the stale direct first hop).
+            val exclude = if (directAddress != null) destKey else null
+            if (!sendViaRelay(message, messageIdUuid, excludeFirstHopTo = exclude, onComplete)) {
                 // No Route Available -> Store and Forward
                 Log.d(TAG, "[FWD] No route to $destinationId. Queuing for store-and-forward.")
                 updateStatus(message.messageId, MessageStatus.QUEUED)
                 onComplete(MessageStatus.QUEUED)
             }
         }
+    }
+
+    /**
+     * Multi-hop send through the BFS next hop, optionally ignoring a first
+     * hop known to be a stale direct edge. Returns false when no relay path
+     * exists or has no usable address (caller queues instead).
+     */
+    private fun sendViaRelay(
+        message: Message,
+        messageIdUuid: UUID,
+        excludeFirstHopTo: String?,
+        onComplete: (MessageStatus) -> Unit
+    ): Boolean {
+        val route = BfsRouter.findShortestRoute(graph, localNodeId, message.destinationId, excludeFirstHopTo)
+        if (route == null) return false
+        val nextHopId = route.nextHopAfter(localNodeId)
+        val nextHopPeer = nextHopId?.let { peerManager.getPeer(it) }
+        val nextHopAddress = nextHopPeer?.bluetoothAddress
+        if (nextHopAddress == null) {
+            Log.d(TAG, "[FWD] Relay route ${route.path.joinToString(" -> ")} has no BT address, queuing")
+            return false
+        }
+        val packet = MeshPacket.create(
+            type = message.type,
+            messageId = messageIdUuid,
+            sourceId = localNodeId,
+            destinationId = message.destinationId,
+            trekId = message.trekId,
+            ttl = message.ttl,
+            priority = message.priority,
+            payload = protectForSend(message, message.payload.toByteArray(StandardCharsets.UTF_8))
+        )
+        updateStatus(message.messageId, MessageStatus.SENDING)
+        Log.d(TAG, "[FWD] Relay send ${message.messageId} via $nextHopId (route ${route.path.joinToString(" -> ")})")
+        bleManager?.sendPacket(nextHopAddress, packet) { success ->
+            val finalStatus = if (success) MessageStatus.FORWARDED else MessageStatus.RETRYING
+            updateStatus(message.messageId, finalStatus)
+            onComplete(finalStatus)
+        }
+        return true
     }
 
     fun processIncomingPacket(packet: MeshPacket, senderAddress: String): ForwardingResult {
@@ -236,8 +306,9 @@ class MessageForwarder(
         }
 
         if (isForMe) {
-            // Local Delivery
-            val payloadText = String(packet.payload, StandardCharsets.UTF_8)
+            // Local Delivery. Final destination reveals the E2E-encrypted
+            // payload; relays never reach this branch for others' traffic.
+            val payloadText = String(revealOnDelivery(packet.header.type, packet.payload), StandardCharsets.UTF_8)
             val senderPeer = peerManager.getPeer(packet.header.sourceId)
             val senderName = senderPeer?.displayName ?: "Node-${packet.header.sourceId}"
 

@@ -25,6 +25,41 @@ class RouteRecoveryEngine(
     var onRouteBroken: ((String, String) -> Unit)? = null
 
     /**
+     * Called when MY direct link to a peer dies (beacon timeout, GATT drop),
+     * but the node may still be alive elsewhere in the mesh (e.g. learned via
+     * gossip). Removes only the local edge so relay paths through other
+     * neighbors survive, then re-runs pending traffic (relay fallback inside
+     * the forwarder picks alternate next hops).
+     */
+    fun onDirectLinkLost(peerId: String) {
+        Log.w(TAG, "[RECOVERY] Direct link to $peerId lost. Keeping rest of topology...")
+
+        // 1. Drop only my edge — gossip-learned edges via others stay intact
+        graph.removeEdge(localNodeId, peerId)
+
+        // 2. Invalidate routes traversing the dead link
+        routeRepository.invalidateRoutesThrough(peerId)
+
+        // 3. Retry everything pending: BFS now routes around the dead link
+        val pendingMessages = messageRepository.getQueuedMessages() +
+                messageRepository.getPendingRetryMessages()
+        for (message in pendingMessages) {
+            val alternateRoute = BfsRouter.findShortestRoute(graph, localNodeId, message.destinationId)
+            if (alternateRoute != null) {
+                Log.i(TAG, "[RECOVERY] Rerouting ${message.messageId} to ${message.destinationId}: ${alternateRoute.path.joinToString(" -> ")}")
+                routeRepository.saveRoute(alternateRoute)
+                onRouteRecovered?.invoke(alternateRoute)
+                messageForwarder.sendOutgoingMessage(message) { status ->
+                    Log.d(TAG, "[RECOVERY] Message ${message.messageId} rerouted: $status")
+                }
+            } else {
+                Log.d(TAG, "[RECOVERY] No route to ${message.destinationId} after link loss. Retaining in QUEUED.")
+                onRouteBroken?.invoke(localNodeId, message.destinationId)
+            }
+        }
+    }
+
+    /**
      * Called when a node disappears, link drops, or heartbeat times out.
      */
     fun onNodeLost(lostNodeId: String) {

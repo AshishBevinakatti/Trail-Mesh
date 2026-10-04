@@ -39,6 +39,7 @@ import com.example.mini_project.transfer.scheduler.PriorityPacketScheduler
 import com.example.mini_project.ui.screens.permissions.PermissionUtils
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -149,6 +150,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         messageForwarder.onMessageStatusUpdated = { _, _ ->
             _messages.value = messageRepository.getAllMessages()
         }
+        // Live crypto reference: re-read on every send so trek changes
+        // (create/join/leave rotate the passkey) take effect immediately.
+        messageForwarder.cryptoProvider = { cryptoManager }
 
         routeRecoveryEngine = RouteRecoveryEngine(
             localNodeId = localNodeId,
@@ -173,6 +177,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 broadcastPacket(packet)
             }
         )
+        // E2E protection for SOS payloads; relays forward opaque bytes.
+        sosManager.payloadEncrypt = { raw ->
+            cryptoManager.takeIf { it.isEncryptionEnabled }?.encrypt(raw) ?: raw
+        }
+        sosManager.payloadDecrypt = { raw -> cryptoManager.decrypt(raw) }
         // Audible + haptic + system-notification alarm for incoming distress.
         // Previously this callback was never assigned, so a delivered SOS was a
         // silent DB row nobody noticed unless staring at the SOS screen.
@@ -202,14 +211,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 routeRepository.saveRoute(directRoute)
                 _routes.value = routeRepository.getAllValidRoutes()
                 storeAndForwardEngine.processPendingRetries()
+                broadcastTopologyGossip()
             }
         }
 
         peerManager.onPeerLost = { lostPeerId ->
             peerRepository.updateConnectionState(lostPeerId, ConnectionState.DISCONNECTED)
-            routeRecoveryEngine.onNodeLost(lostPeerId)
+            // Beacon/GATT loss of a peer others still gossip about = my link
+            // died, not the node: drop only my edge so relay paths survive.
+            if (peerManager.isGossipFresh(lostPeerId)) {
+                routeRecoveryEngine.onDirectLinkLost(lostPeerId)
+            } else {
+                routeRecoveryEngine.onNodeLost(lostPeerId)
+            }
             _adjacencyList.value = topologyGraph.getSnapshot()
             _routes.value = routeRepository.getAllValidRoutes()
+            broadcastTopologyGossip()
         }
 
         // Start priority packet scheduler worker loop
@@ -230,9 +247,91 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Start background store-and-forward retry loop
         storeAndForwardEngine.start()
 
+        // Periodic neighbor gossip so far peers stay routable (A->B->C)
+        startTopologyGossip()
+
         // Auto-start mesh beacon if permissions are granted
         if (_permissionsGranted.value && bleManager.isBluetoothEnabled.value) {
             startMeshRadio()
+        }
+    }
+
+    private var gossipJob: kotlinx.coroutines.Job? = null
+
+    private fun startTopologyGossip() {
+        gossipJob?.cancel()
+        gossipJob = viewModelScope.launch {
+            while (isActive) {
+                delay(TOPOLOGY_GOSSIP_INTERVAL_MS)
+                broadcastTopologyGossip()
+            }
+        }
+    }
+
+    /**
+     * Advertise my known same-trek neighbors (PEER_INFO v2). Receivers merge
+     * the reported edges, so nodes two hops away become routable without ever
+     * hearing each other's beacons. Repeats + TTL flood carry it multi-hop.
+     */
+    fun broadcastTopologyGossip() {
+        val trekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
+        val neighbors = peerManager.getAllPeers()
+            .filter { !peerManager.isSelfNode(it.peerId) && it.trekId == trekId }
+            .map { it.peerId.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        val payload = com.example.mini_project.mesh.peer.TopologyGossip.build(
+            userPreferences.getDisplayName(), neighbors
+        )
+        val packet = MeshPacket.create(
+            type = MessageType.PEER_INFO,
+            messageId = UUID.randomUUID(),
+            sourceId = localNodeId,
+            destinationId = Message.BROADCAST_DESTINATION,
+            trekId = trekId,
+            ttl = TOPOLOGY_GOSSIP_TTL,
+            priority = PacketPriority.MEDIUM,
+            payload = payload
+        )
+        broadcastPacket(packet)
+    }
+
+    /**
+     * Merge a received gossip round: refresh display name, absorb reported
+     * edges, and note previously unknown far peers (address-less, relayable).
+     *
+     * Flooded rounds can arrive from nodes that are NOT direct neighbors, so
+     * unknown senders are only noted as gossiped — never given a direct edge
+     * (that would route straight at an unreachable peer).
+     */
+    private fun handleTopologyGossip(packet: MeshPacket) {
+        val gossip = com.example.mini_project.mesh.peer.TopologyGossip.parse(packet.payload)
+            ?: return
+        val senderId = packet.header.sourceId.trim()
+        if (senderId.isBlank() || peerManager.isSelfNode(senderId)) return
+        val trekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
+        if (peerManager.getPeer(senderId) != null) {
+            if (gossip.displayName.isNotBlank()) {
+                peerManager.updatePeerDisplayName(senderId, gossip.displayName)
+                peerManager.getPeer(senderId)?.let { peerRepository.savePeer(it) }
+            }
+        } else {
+            peerManager.noteGossipedPeer(senderId, gossip.displayName, trekId)
+        }
+        val known = gossip.neighbors.filter { !peerManager.isSelfNode(it) }
+        if (known.isEmpty()) return
+        topologyGraph.mergeExternalAdjacency(senderId, known)
+        _adjacencyList.value = topologyGraph.getSnapshot()
+        var added = false
+        for (id in known) {
+            if (peerManager.getPeer(id) == null) {
+                peerManager.noteGossipedPeer(id, null, trekId)
+                added = true
+            }
+        }
+        if (added) {
+            storeAndForwardEngine.processPendingRetries()
+            android.util.Log.d("MainViewModel", "[GOSSIP] Learned ${known.size} edge(s) via $senderId")
         }
     }
 
@@ -302,18 +401,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun broadcastPeerInfo(displayName: String) {
-        val activeTrekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
-        val packet = MeshPacket.create(
-            type = MessageType.PEER_INFO,
-            messageId = UUID.randomUUID(),
-            sourceId = localNodeId,
-            destinationId = Message.BROADCAST_DESTINATION,
-            trekId = activeTrekId,
-            ttl = Message.DEFAULT_TTL,
-            priority = PacketPriority.MEDIUM,
-            payload = displayName.toByteArray(Charsets.UTF_8)
-        )
-        broadcastPacket(packet)
+        // Gossip round doubles as the display-name broadcast (v2 JSON).
+        broadcastTopologyGossip()
     }
 
     fun createTrek(name: String, passkey: String?) {
@@ -322,6 +411,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         userPreferences.setTrekPasskey(passkey)
         cryptoManager = CryptoManager(passkey)
         updateMeshBeacon()
+        broadcastTopologyGossip()
     }
 
     fun joinTrek(trekId: String, trekName: String, passkey: String?) {
@@ -329,6 +419,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         userPreferences.setTrekPasskey(passkey)
         cryptoManager = CryptoManager(passkey)
         updateMeshBeacon()
+        broadcastTopologyGossip()
     }
 
     fun leaveTrek() {
@@ -536,13 +627,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 MessageType.PEER_INFO -> {
-                    val newName = String(packet.payload, Charsets.UTF_8).trim()
-                    val senderId = packet.header.sourceId.trim()
-                    if (newName.isNotBlank() && senderId.isNotBlank()) {
-                        peerManager.updatePeerDisplayName(senderId, newName)
-                        val existingPeer = peerManager.getPeer(senderId)
-                        if (existingPeer != null) {
-                            peerRepository.savePeer(existingPeer)
+                    // v2 gossip round: absorb reported edges + note far peers.
+                    // Legacy v1 senders transmit a plain display name instead.
+                    val gossip = com.example.mini_project.mesh.peer.TopologyGossip.parse(packet.payload)
+                    if (gossip != null) {
+                        handleTopologyGossip(packet)
+                    } else {
+                        val newName = String(packet.payload, Charsets.UTF_8).trim()
+                        val senderId = packet.header.sourceId.trim()
+                        if (newName.isNotBlank() && senderId.isNotBlank() &&
+                            !peerManager.isSelfNode(senderId)
+                        ) {
+                            if (peerManager.getPeer(senderId) != null) {
+                                peerManager.updatePeerDisplayName(senderId, newName)
+                                peerManager.getPeer(senderId)?.let { peerRepository.savePeer(it) }
+                            } else {
+                                peerManager.noteGossipedPeer(
+                                    senderId, newName,
+                                    userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
+                                )
+                            }
                         }
                     }
                 }
@@ -558,6 +662,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val activeSosNotificationIds = mutableSetOf<Int>()
 
     companion object {
+        const val TOPOLOGY_GOSSIP_INTERVAL_MS = 30_000L
+        const val TOPOLOGY_GOSSIP_TTL = 4
         const val SOS_ALARM_TIMEOUT_MS = 90_000L
         const val SOS_ACTION_VIEW = "sos_view"
         const val SOS_ACTION_MUTE = "sos_mute"
@@ -748,6 +854,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        try { gossipJob?.cancel() } catch (e: Exception) {}
+        gossipJob = null
         stopSosAlarm()
         batteryOptimizer.unregister()
         packetScheduler.stop()
