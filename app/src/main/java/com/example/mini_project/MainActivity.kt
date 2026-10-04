@@ -52,10 +52,13 @@ class MainActivity : ComponentActivity() {
         val action = intent?.getStringExtra(MainViewModel.EXTRA_SOS_ACTION) ?: return
         // Consume so rotation / onResume re-delivery doesn't retrigger.
         intent.removeExtra(MainViewModel.EXTRA_SOS_ACTION)
+        // Chat notifications carry the peer here; SOS actions use sender id.
+        val peerId = intent.getStringExtra(MainViewModel.EXTRA_CHAT_PEER_ID)
+            ?: intent.getStringExtra(MainViewModel.EXTRA_SOS_SENDER_ID)
         viewModel.handleSosNotificationAction(
             action,
             intent.getStringExtra(MainViewModel.EXTRA_SOS_ALERT_ID),
-            intent.getStringExtra(MainViewModel.EXTRA_SOS_SENDER_ID)
+            peerId
         )
     }
 

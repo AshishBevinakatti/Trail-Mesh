@@ -120,6 +120,13 @@ fun ChatScreen(
         }
     }
 
+    // Mark this chat as viewed: incoming messages skip their notification
+    // while open, and any pending one for this peer is cleared on entry.
+    androidx.compose.runtime.DisposableEffect(targetPeerId) {
+        viewModel.setActiveChat(targetPeerId)
+        onDispose { viewModel.setActiveChat(null) }
+    }
+
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->

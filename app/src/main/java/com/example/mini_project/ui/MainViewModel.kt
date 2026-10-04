@@ -613,6 +613,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     messageRepository.saveMessage(incomingMsg)
                     _messages.value = messageRepository.getAllMessages()
+                    // Announce the chat unless the user is already viewing it.
+                    notifyIncomingChat(incomingMsg)
                 }
 
                 MessageType.IMAGE_START -> {
@@ -668,9 +670,96 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         const val SOS_ACTION_VIEW = "sos_view"
         const val SOS_ACTION_MUTE = "sos_mute"
         const val SOS_ACTION_REPLY = "sos_reply"
+        const val SOS_ACTION_CHAT_OPEN = "chat_open"
         const val EXTRA_SOS_ACTION = "extra_sos_action"
         const val EXTRA_SOS_ALERT_ID = "extra_sos_alert_id"
         const val EXTRA_SOS_SENDER_ID = "extra_sos_sender_id"
+        const val EXTRA_CHAT_PEER_ID = "extra_chat_peer_id"
+    }
+
+    /** Peer whose chat is currently open on screen (null = no chat open). */
+    @Volatile
+    var activeChatPeerId: String? = null
+        private set
+
+    /**
+     * Called by ChatScreen on enter/exit. Opening a chat also clears any
+     * pending notification for that peer (messages already seen).
+     */
+    fun setActiveChat(peerId: String?) {
+        activeChatPeerId = peerId?.trim()?.takeIf { it.isNotBlank() }
+        if (peerId != null) cancelChatNotification(peerId)
+    }
+
+    private fun isViewingChatWith(senderId: String): Boolean {
+        val active = activeChatPeerId ?: return false
+        val sender = senderId.trim()
+        return active.equals(sender, ignoreCase = true) ||
+            active.startsWith(sender, ignoreCase = true) ||
+            sender.startsWith(active, ignoreCase = true)
+    }
+
+    /**
+     * "X is texting you" notification for an incoming chat message. Skipped
+     * when the user already has that chat open. Tap opens the chat (singleTop
+     * resume, never a restart). One notification slot per sender.
+     */
+    private fun notifyIncomingChat(msg: Message) {
+        if (msg.isOutgoing || isViewingChatWith(msg.senderId)) return
+        try {
+            val app = getApplication<Application>()
+            val senderLabel = msg.senderName.ifBlank { msg.senderId }
+            val channelId = "trailmesh_chat"
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                app.getSystemService(android.app.NotificationManager::class.java)
+                    ?.createNotificationChannel(
+                        android.app.NotificationChannel(
+                            channelId,
+                            "Chat messages",
+                            android.app.NotificationManager.IMPORTANCE_DEFAULT
+                        ).apply { description = "Incoming mesh chat messages" }
+                    )
+            }
+            val mutFlag = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
+                android.app.PendingIntent.FLAG_IMMUTABLE else 0
+            val openChat = android.app.PendingIntent.getActivity(
+                app,
+                ("chat" + msg.senderId.trim()).hashCode(),
+                android.content.Intent(app, com.example.mini_project.MainActivity::class.java)
+                    .setAction("com.example.mini_project.CHAT_OPEN")
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    .putExtra(EXTRA_SOS_ACTION, SOS_ACTION_CHAT_OPEN)
+                    .putExtra(EXTRA_CHAT_PEER_ID, msg.senderId.trim()),
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or mutFlag
+            )
+            val notification = androidx.core.app.NotificationCompat.Builder(app, channelId)
+                .setSmallIcon(com.example.mini_project.R.mipmap.ic_launcher)
+                .setContentTitle(senderLabel)
+                .setContentText(msg.payload)
+                .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(msg.payload))
+                .setPriority(androidx.core.app.NotificationCompat.PRIORITY_DEFAULT)
+                .setCategory(androidx.core.app.NotificationCompat.CATEGORY_MESSAGE)
+                .setAutoCancel(true)
+                .setContentIntent(openChat)
+                .build()
+            val canNotify = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    app, android.Manifest.permission.POST_NOTIFICATIONS
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (canNotify) {
+                androidx.core.app.NotificationManagerCompat.from(app)
+                    .notify(msg.senderId.trim().hashCode(), notification)
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("MainViewModel", "[CHAT] notify failed: ${e.message}")
+        }
+    }
+
+    fun cancelChatNotification(peerId: String) {
+        try {
+            androidx.core.app.NotificationManagerCompat.from(getApplication())
+                .cancel(peerId.trim().hashCode())
+        } catch (e: Exception) {}
     }
 
     private val _sosNavEvent = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
@@ -707,6 +796,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * both cold-start and onNewIntent (singleTop) deliveries.
      */
     fun handleSosNotificationAction(action: String?, alertId: String?, senderId: String?) {
+        if (action == SOS_ACTION_CHAT_OPEN) {
+            // senderId carries the chat peer for CHAT_OPEN intents.
+            if (!senderId.isNullOrBlank()) {
+                cancelChatNotification(senderId)
+                _sosNavEvent.tryEmit("chat/${senderId.trim()}")
+            }
+            return
+        }
         when (action) {
             SOS_ACTION_MUTE -> {
                 if (!alertId.isNullOrBlank()) cancelSosNotification(alertId)
