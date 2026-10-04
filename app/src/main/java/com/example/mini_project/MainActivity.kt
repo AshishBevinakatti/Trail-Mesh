@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        hideSystemBars()
         setContent {
             TrailMeshTheme(darkTheme = false) {
                 MainAppScreen(viewModel = viewModel)
@@ -60,7 +61,31 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Re-hide: any system UI (keyboard, dialogs, recent-apps) brings bars back.
+        hideSystemBars()
         viewModel.refreshPermissions()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
+
+    /**
+     * Sticky immersive mode: status + navigation bars stay hidden and only
+     * reappear briefly on an edge swipe (system handles the show/hide).
+     */
+    private fun hideSystemBars() {
+        try {
+            val controller = androidx.core.view.WindowCompat.getInsetsController(
+                window, window.decorView
+            )
+            controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            controller.systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        } catch (e: Exception) {
+            android.util.Log.w("MainActivity", "Immersive hide failed: ${e.message}")
+        }
     }
 }
 
