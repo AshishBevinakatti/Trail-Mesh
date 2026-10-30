@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
@@ -21,12 +22,15 @@ import com.example.mini_project.ui.components.BottomBarTab
 import com.example.mini_project.ui.components.TrailMeshBottomBar
 import com.example.mini_project.ui.navigation.AppNavGraph
 import com.example.mini_project.ui.navigation.Screen
+import com.example.mini_project.ui.screens.updates.UpdateHost
 import com.example.mini_project.ui.theme.TrailMeshColors
 import com.example.mini_project.ui.theme.TrailMeshTheme
+import com.example.mini_project.updates.UpdateViewModel
 
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+    private val updateViewModel: UpdateViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,7 +38,10 @@ class MainActivity : ComponentActivity() {
         hideSystemBars()
         setContent {
             TrailMeshTheme(darkTheme = false) {
-                MainAppScreen(viewModel = viewModel)
+                MainAppScreen(
+                    viewModel = viewModel,
+                    updateViewModel = updateViewModel
+                )
             }
         }
         // Cold start from an SOS notification action/tap carries routing extras.
@@ -93,7 +100,10 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun MainAppScreen(viewModel: MainViewModel) {
+fun MainAppScreen(
+    viewModel: MainViewModel,
+    updateViewModel: UpdateViewModel
+) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
@@ -123,43 +133,56 @@ fun MainAppScreen(viewModel: MainViewModel) {
         else -> false
     }
 
-    Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(TrailMeshColors.BackgroundPrimary),
-        containerColor = TrailMeshColors.BackgroundPrimary,
-        bottomBar = {
-            if (isBottomBarVisible) {
-                TrailMeshBottomBar(
-                    currentRoute = currentRoute,
-                    onTabSelected = { tab ->
-                        val targetRoute = when (tab) {
-                            BottomBarTab.HOME -> Screen.Home.route
-                            BottomBarTab.GROUP -> Screen.TrekDashboard.route
-                            BottomBarTab.MAP -> Screen.Topology.route
-                            BottomBarTab.HIKERS -> Screen.NearbyPeers.route
-                            BottomBarTab.MORE -> Screen.Settings.route
-                        }
-                        if (currentRoute != targetRoute) {
-                            navController.navigate(targetRoute) {
-                                popUpTo(Screen.Home.route) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        }
-                    }
-                )
-            }
-        }
-    ) { innerPadding ->
-        AppNavGraph(
-            navController = navController,
-            viewModel = viewModel,
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .background(TrailMeshColors.BackgroundPrimary),
+            containerColor = TrailMeshColors.BackgroundPrimary,
+            bottomBar = {
+                if (isBottomBarVisible) {
+                    TrailMeshBottomBar(
+                        currentRoute = currentRoute,
+                        onTabSelected = { tab ->
+                            val targetRoute = when (tab) {
+                                BottomBarTab.HOME -> Screen.Home.route
+                                BottomBarTab.GROUP -> Screen.TrekDashboard.route
+                                BottomBarTab.MAP -> Screen.Topology.route
+                                BottomBarTab.HIKERS -> Screen.NearbyPeers.route
+                                BottomBarTab.MORE -> Screen.Settings.route
+                            }
+                            if (currentRoute != targetRoute) {
+                                navController.navigate(targetRoute) {
+                                    popUpTo(Screen.Home.route) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+        ) { innerPadding ->
+            AppNavGraph(
+                navController = navController,
+                viewModel = viewModel,
+                updateViewModel = updateViewModel,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            )
+        }
+
+        UpdateHost(
+            updateViewModel = updateViewModel,
+            onEmergencyAccess = {
+                navController.navigate(Screen.Sos.route) {
+                    launchSingleTop = true
+                }
+            },
+            suppressForcedUpdate = currentRoute == Screen.Sos.route
         )
     }
 }

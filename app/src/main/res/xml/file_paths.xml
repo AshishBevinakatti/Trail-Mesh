@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Temporary camera captures -->
+    <cache-path
+        name="camera_cache"
+        path="camera/" />
+    <!-- Compressed chat images (shared read-only for full-screen viewers) -->
+    <files-path
+        name="chat_images"
+        path="images/" />
+    <!-- Downloaded OTA APK, shared read-only with Android's package installer -->
+    <external-files-path
+        name="updates"
+        path="Download/updates/" />
+</paths>

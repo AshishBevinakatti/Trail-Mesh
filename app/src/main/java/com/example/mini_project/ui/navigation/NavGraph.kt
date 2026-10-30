@@ -27,11 +27,13 @@ import com.example.mini_project.ui.screens.transfer.ImageTransferScreen
 import com.example.mini_project.ui.screens.trek.CreateTrekScreen
 import com.example.mini_project.ui.screens.trek.JoinTrekScreen
 import com.example.mini_project.ui.screens.trek.TrekDashboardScreen
+import com.example.mini_project.updates.UpdateViewModel
 
 @Composable
 fun AppNavGraph(
     navController: NavHostController,
     viewModel: MainViewModel,
+    updateViewModel: UpdateViewModel,
     modifier: Modifier = Modifier
 ) {
     val permissionsGranted by viewModel.permissionsGranted.collectAsState()
@@ -211,6 +213,7 @@ fun AppNavGraph(
         composable(Screen.Settings.route) {
             SettingsScreen(
                 viewModel = viewModel,
+                updateViewModel = updateViewModel,
                 onBackClick = { navController.popBackStack() },
                 onOpenProfile = { navController.navigate(Screen.Profile.route) },
                 onOpenNotifications = { navController.navigate(Screen.Notifications.route) },

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
@@ -52,10 +53,13 @@ import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.components.TrailMeshTopBar
 import com.example.mini_project.ui.theme.TrailMeshColors
 import com.example.mini_project.ui.theme.TrailMeshShapes
+import com.example.mini_project.updates.UpdateUiState
+import com.example.mini_project.updates.UpdateViewModel
 
 @Composable
 fun SettingsScreen(
     viewModel: MainViewModel,
+    updateViewModel: UpdateViewModel,
     onBackClick: () -> Unit = {},
     onOpenProfile: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
@@ -63,6 +67,22 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val isBluetoothEnabled by viewModel.isBluetoothEnabled.collectAsState()
+    val installedVersion by updateViewModel.installedVersion.collectAsState()
+    val updateState by updateViewModel.state.collectAsState()
+
+    val updateSubtitle = when (val current = updateState) {
+        is UpdateUiState.Available -> "v${current.update.versionName} available"
+        is UpdateUiState.Downloading -> "Downloading ${current.progress.percent}%"
+        is UpdateUiState.Verifying -> "Verifying…"
+        is UpdateUiState.ReadyToInstall -> "Ready to install"
+        is UpdateUiState.PermissionRequired -> "Permission needed"
+        is UpdateUiState.Checking -> "Checking…"
+        is UpdateUiState.Installing -> "Installing…"
+        is UpdateUiState.UpToDate -> "Up to date"
+        is UpdateUiState.Installed -> "Updated"
+        is UpdateUiState.Failed -> if (current.update == null) "Check failed" else "Update failed"
+        else -> "v${installedVersion.versionName}"
+    }
 
     val enableBtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -197,6 +217,18 @@ fun SettingsScreen(
                     iconTint = Color(0xFF5A7578),
                     title = "About TrailMesh",
                     onClick = onOpenAbout
+                )
+            }
+
+            // Item 9: App Updates
+            item {
+                SettingsCardRow(
+                    icon = Icons.Default.Download,
+                    iconBg = TrailMeshColors.MintSoft,
+                    iconTint = TrailMeshColors.NatureGreenPrimary,
+                    title = "App Updates",
+                    subtitleValue = updateSubtitle,
+                    onClick = { updateViewModel.checkForUpdates(manual = true) }
                 )
             }
         }

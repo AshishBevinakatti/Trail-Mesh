@@ -93,3 +93,5 @@ The compiled APK will be generated at:
 * [PROTOCOL.md](PROTOCOL.md) — Application-layer packet structure, binary layout, and state machine.
 * [TESTING.md](TESTING.md) — Unit test suites, integration tests, and multi-phone physical test guides.
 * [LIMITATIONS.md](LIMITATIONS.md) — Real-world BLE constraints, MTU limits, and platform realities.
+* [OTA_UPDATES.md](OTA_UPDATES.md) — GitHub Releases OTA update architecture, publishing, signing, and testing.
+* [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) — Step-by-step release and device-verification checklist.
