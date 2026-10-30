@@ -1,8 +1,12 @@
 package com.example.mini_project.ui.screens.chat
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,35 +35,52 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Route
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
 import com.example.mini_project.domain.model.Message
 import com.example.mini_project.domain.model.MessageStatus
+import com.example.mini_project.domain.model.PeerIdentity
+import com.example.mini_project.transfer.image.ImageQualityPreset
+import com.example.mini_project.transfer.image.ImageStore
 import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.components.MountainBanner
 import com.example.mini_project.ui.theme.TrailMeshColors
 import com.example.mini_project.ui.theme.TrailMeshShapes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -73,50 +94,83 @@ fun ChatScreen(
     onOpenImageTransfer: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val peers by viewModel.peers.collectAsState()
+    val livePeers by viewModel.peers.collectAsState()
+    val allPeers by viewModel.allPeers.collectAsState()
     val allMessages by viewModel.messages.collectAsState()
     val trimmedTargetId = peerId.trim()
-    val targetPeer = peers.find {
-        it.peerId.equals(trimmedTargetId, ignoreCase = true) ||
-        it.bluetoothAddress?.equals(trimmedTargetId, ignoreCase = true) == true
+    val isBroadcastChat = trimmedTargetId.equals(Message.BROADCAST_DESTINATION, ignoreCase = true)
+    val resolvedTargetId = PeerIdentity.resolve(trimmedTargetId, allPeers)
+        .ifBlank { trimmedTargetId }
+    val targetPeer = allPeers.find {
+        PeerIdentity.normalize(it.peerId) == PeerIdentity.normalize(resolvedTargetId) ||
+            it.bluetoothAddress?.equals(trimmedTargetId, ignoreCase = true) == true
     }
-    val targetPeerId = targetPeer?.peerId ?: trimmedTargetId
-    val targetPeerAddr = targetPeer?.bluetoothAddress
-    val peerName = targetPeer?.displayName ?: if (trimmedTargetId == Message.BROADCAST_DESTINATION) "Trek Broadcast" else "Hiker $trimmedTargetId"
-
-    // Normalized comparison: BLE padding/case can differ ("TM-ABC" vs "tm-abc ").
-    // Fall back to prefix match for legacy truncated IDs.
-    fun norm(id: String) = id.trim().uppercase()
-    val normTarget = norm(trimmedTargetId)
-    val normPeerId = norm(targetPeerId)
-    val chatMessages = allMessages.filter { msg ->
-        if (trimmedTargetId == Message.BROADCAST_DESTINATION) {
-            msg.isBroadcast
-        } else {
-            val dest = msg.destinationId.trim()
-            val sender = msg.senderId.trim()
-            val matchesTarget = { id: String ->
-                val n = norm(id)
-                n == normTarget || n == normPeerId ||
-                n.startsWith(normTarget) || normTarget.startsWith(n) ||
-                n.startsWith(normPeerId) || normPeerId.startsWith(n) ||
-                id.equals(trimmedTargetId, ignoreCase = true) ||
-                id.equals(targetPeerId, ignoreCase = true) ||
-                (targetPeerAddr != null && id.equals(targetPeerAddr, ignoreCase = true))
+    val targetPeerId = targetPeer?.peerId ?: resolvedTargetId
+    val livePeer = livePeers.find {
+        PeerIdentity.normalize(it.peerId) == PeerIdentity.normalize(targetPeerId)
+    }
+    // Only live discovery results may trigger a GATT connection; a saved
+    // address from a previous session must not be treated as reachable.
+    val targetPeerAddr = livePeer?.bluetoothAddress
+    val targetKeys = setOf(
+        PeerIdentity.normalize(trimmedTargetId),
+        PeerIdentity.normalize(targetPeerId)
+    )
+    val targetAddresses = listOfNotNull(
+        targetPeer?.bluetoothAddress,
+        livePeer?.bluetoothAddress
+    ).map { it.trim() }
+    fun matchesTarget(rawId: String): Boolean {
+        val id = rawId.trim()
+        if (id.isBlank()) return false
+        val resolvedKey = PeerIdentity.normalize(PeerIdentity.resolve(id, allPeers))
+        return resolvedKey in targetKeys ||
+            PeerIdentity.normalize(id) in targetKeys ||
+            targetAddresses.any { it.equals(id, ignoreCase = true) }
+    }
+    val chatMessages = remember(
+        allMessages,
+        allPeers,
+        targetKeys,
+        targetAddresses,
+        isBroadcastChat
+    ) {
+        allMessages.filter { msg ->
+            if (isBroadcastChat) {
+                msg.isBroadcast
+            } else {
+                (msg.isOutgoing && matchesTarget(msg.destinationId)) ||
+                    (!msg.isOutgoing && matchesTarget(msg.senderId))
             }
-            (msg.isOutgoing && matchesTarget(dest)) || (!msg.isOutgoing && matchesTarget(sender))
         }
+    }
+    val savedSenderName = chatMessages.asReversed()
+        .firstOrNull { !it.isOutgoing }
+        ?.senderName
+        ?.trim()
+        .orEmpty()
+    val targetName = targetPeer?.displayName?.trim().orEmpty()
+    val peerName = when {
+        isBroadcastChat -> "Trek Broadcast"
+        targetName.isNotBlank() -> targetName
+        savedSenderName.isNotBlank() -> savedSenderName
+        else -> "Hiker $targetPeerId"
     }
 
     var textInput by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
 
-    // Auto-connect to peer's Bluetooth GATT when entering chat
+    // Photo composer state
+    var selectedQuality by remember { mutableStateOf(ImageQualityPreset.BALANCED) }
+    var showPhotoOptions by remember { mutableStateOf(false) }
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    var expandedImagePath by remember { mutableStateOf<String?>(null) }
+
+    // Auto-connect only when the peer is currently discoverable. Persisted
+    // Bluetooth addresses are intentionally not used for GATT connections.
     LaunchedEffect(peerId, targetPeerAddr) {
         if (targetPeerAddr != null) {
             viewModel.connectToPeer(targetPeerAddr)
-        } else if (trimmedTargetId != Message.BROADCAST_DESTINATION) {
-            viewModel.connectToPeer(trimmedTargetId)
         }
     }
 
@@ -127,26 +181,126 @@ fun ChatScreen(
         onDispose { viewModel.setActiveChat(null) }
     }
 
+    // Image-related errors ("larger than 5 MB", "no route", etc.)
+    LaunchedEffect(Unit) {
+        viewModel.imageEvents.collect { message ->
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
+    }
+
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         uri?.let {
-            try {
-                val bytes = context.contentResolver.openInputStream(it)?.use { input ->
-                    input.readBytes()
-                }
-                if (bytes != null && bytes.isNotEmpty()) {
-                    viewModel.sendImageTransfer(targetPeerId, bytes)
-                    onOpenImageTransfer()
-                }
-            } catch (e: Exception) {
-                // Ignore or log error
-            }
+            viewModel.sendImageFromUri(targetPeerId, it, selectedQuality)
+            onOpenImageTransfer()
         }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val file = pendingCameraFile
+        pendingCameraFile = null
+        if (success && file != null) {
+            viewModel.sendImageFromFile(targetPeerId, file.absolutePath, selectedQuality)
+            onOpenImageTransfer()
+        } else {
+            try { file?.delete() } catch (e: Exception) { /* temp cleanup */ }
+        }
+    }
+
+    fun launchCamera() {
+        try {
+            val dir = File(context.cacheDir, "camera")
+            if (!dir.exists()) dir.mkdirs()
+            val file = File(dir, "photo_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            pendingCameraFile = file
+            cameraLauncher.launch(uri)
+        } catch (e: Exception) {
+            Toast.makeText(context, "Could not open camera: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    if (showPhotoOptions) {
+        AlertDialog(
+            onDismissRequest = { showPhotoOptions = false },
+            title = { Text("Send a photo", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Image quality",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TrailMeshColors.TextDark
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ImageQualityPreset.values().forEach { preset ->
+                            FilterChip(
+                                selected = selectedQuality == preset,
+                                onClick = { selectedQuality = preset },
+                                label = { Text(preset.displayName, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+                    Text(
+                        selectedQuality.description,
+                        fontSize = 12.sp,
+                        color = Color(0xFF5A7578)
+                    )
+                    Text(
+                        "Photos are compressed before sending. Maximum source size: 5 MB.",
+                        fontSize = 11.sp,
+                        color = Color(0xFF8A9A9B)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TextButton(
+                            onClick = {
+                                showPhotoOptions = false
+                                launchCamera()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Take photo")
+                        }
+                        TextButton(
+                            onClick = {
+                                showPhotoOptions = false
+                                imagePickerLauncher.launch("image/*")
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Gallery")
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showPhotoOptions = false }) {
+                    Text("Cancel", color = Color(0xFF5A7578))
+                }
+            }
+        )
+    }
+
+    expandedImagePath?.let { path ->
+        ImageViewerDialog(path = path, onDismiss = { expandedImagePath = null })
     }
 
     LaunchedEffect(chatMessages.size) {
         if (chatMessages.isNotEmpty()) {
+            // Opening the screen and receiving a new bubble while it is open
+            // both advance the persistent read marker.
+            viewModel.markConversationRead(targetPeerId)
             listState.animateScrollToItem(chatMessages.size - 1)
         }
     }
@@ -202,10 +356,20 @@ fun ChatScreen(
                         fontSize = 16.sp,
                         color = TrailMeshColors.TextDark
                     )
+                    val statusText = when {
+                        livePeer?.isDirectlyConnected == true -> "Online • 1 hop"
+                        livePeer != null -> "Nearby • relaying"
+                        else -> "Offline • messages will queue"
+                    }
+                    val statusColor = when {
+                        livePeer?.isDirectlyConnected == true -> TrailMeshColors.NatureGreenPrimary
+                        livePeer != null -> TrailMeshColors.SunriseAmber
+                        else -> TrailMeshColors.StatusOffline
+                    }
                     Text(
-                        text = if (targetPeer?.isDirectlyConnected == true) "Online • 1 hop" else "Online • Multi-hop",
+                        text = statusText,
                         fontSize = 12.sp,
-                        color = TrailMeshColors.NatureGreenPrimary,
+                        color = statusColor,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -264,13 +428,15 @@ fun ChatScreen(
             }
 
             items(chatMessages) { message ->
-                val canResend = message.isOutgoing && (message.status == MessageStatus.QUEUED ||
-                    message.status == MessageStatus.SENDING ||
-                    message.status == MessageStatus.RETRYING ||
-                    message.status == MessageStatus.FAILED)
+                val canResend = !message.isImage && message.isOutgoing &&
+                    (message.status == MessageStatus.QUEUED ||
+                        message.status == MessageStatus.SENDING ||
+                        message.status == MessageStatus.RETRYING ||
+                        message.status == MessageStatus.FAILED)
                 ShowcaseMessageBubble(
                     message = message,
-                    onResend = if (canResend) ({ viewModel.resendMessage(message.messageId) }) else null
+                    onResend = if (canResend) ({ viewModel.resendMessage(message.messageId) }) else null,
+                    onImageClick = { path -> expandedImagePath = path }
                 )
             }
         }
@@ -309,7 +475,7 @@ fun ChatScreen(
 
             // Attachment Paperclip / Photo icon
             IconButton(
-                onClick = { imagePickerLauncher.launch("image/*") },
+                onClick = { showPhotoOptions = true },
                 modifier = Modifier.size(42.dp)
             ) {
                 Icon(
@@ -346,7 +512,11 @@ fun ChatScreen(
 }
 
 @Composable
-private fun ShowcaseMessageBubble(message: Message, onResend: (() -> Unit)? = null) {
+private fun ShowcaseMessageBubble(
+    message: Message,
+    onResend: (() -> Unit)? = null,
+    onImageClick: ((String) -> Unit)? = null
+) {
     val isOutgoing = message.isOutgoing
     val alignment = if (isOutgoing) Alignment.End else Alignment.Start
 
@@ -386,12 +556,35 @@ private fun ShowcaseMessageBubble(message: Message, onResend: (() -> Unit)? = nu
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Column {
-                Text(
-                    text = message.payload,
-                    fontSize = 14.sp,
-                    color = textColor,
-                    lineHeight = 19.sp
-                )
+                if (message.isImage) {
+                    val imagePath = message.payload
+                    val bitmap = rememberChatBitmap(imagePath)
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = "Shared photo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .width(230.dp)
+                                .height(170.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onImageClick?.invoke(imagePath) }
+                        )
+                    } else {
+                        Text(
+                            text = "📷 Photo unavailable",
+                            fontSize = 14.sp,
+                            color = textColor
+                        )
+                    }
+                } else {
+                    Text(
+                        text = message.payload,
+                        fontSize = 14.sp,
+                        color = textColor,
+                        lineHeight = 19.sp
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(4.dp))
 
@@ -427,12 +620,61 @@ private fun ShowcaseMessageBubble(message: Message, onResend: (() -> Unit)? = nu
                                 )
                             }
                             MessageStatus.FAILED -> {
-                                Text("• Failed — tap to resend", fontSize = 10.sp, color = TrailMeshColors.EmergencyRed)
+                                Text("• Failed", fontSize = 10.sp, color = TrailMeshColors.EmergencyRed)
                             }
-                            else -> {}
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun rememberChatBitmap(path: String?): Bitmap? {
+    val bitmap by produceState<Bitmap?>(initialValue = null, path) {
+        value = if (path.isNullOrBlank() || !ImageStore.exists(path)) {
+            null
+        } else {
+            withContext(Dispatchers.IO) { BitmapFactory.decodeFile(path) }
+        }
+    }
+    return bitmap
+}
+
+@Composable
+private fun ImageViewerDialog(path: String, onDismiss: () -> Unit) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .clickable { onDismiss() },
+            contentAlignment = Alignment.Center
+        ) {
+            val bitmap = rememberChatBitmap(path)
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = "Photo",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(8.dp)
+                )
+            } else {
+                Text("Photo unavailable", color = Color.White)
+            }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
+            ) {
+                Text("Close", color = Color.White, fontWeight = FontWeight.Bold)
             }
         }
     }

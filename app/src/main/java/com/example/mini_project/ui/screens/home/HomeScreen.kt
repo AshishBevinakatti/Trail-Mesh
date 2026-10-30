@@ -56,7 +56,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mini_project.R
-import com.example.mini_project.domain.model.Message
 import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.components.MainTrekHeroCard
 import com.example.mini_project.ui.components.PhotoBackground
@@ -74,7 +73,7 @@ fun HomeScreen(
     onViewTopology: () -> Unit,
     onTriggerSos: () -> Unit,
     onOpenTrekDashboard: () -> Unit,
-    onOpenChat: (String) -> Unit,
+    onOpenChats: () -> Unit,
     onOpenSettings: () -> Unit = {},
     onOpenProfile: () -> Unit = {}
 ) {
@@ -85,7 +84,8 @@ fun HomeScreen(
     val peers by viewModel.peers.collectAsState()
     val isScanning by viewModel.isScanning.collectAsState()
     val isBluetoothEnabled by viewModel.isBluetoothEnabled.collectAsState()
-    val messages by viewModel.messages.collectAsState()
+    val conversations by viewModel.conversations.collectAsState()
+    val unreadCount = conversations.sumOf { it.unreadCount }
 
     val enableBtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -229,15 +229,17 @@ fun HomeScreen(
                 ) {
                     QuickActionGridCard(
                         title = "Chat",
-                        subtitle = "${messages.size} Messages",
+                        subtitle = when {
+                            unreadCount > 0 -> "$unreadCount unread"
+                            conversations.isNotEmpty() ->
+                                "${conversations.size} conversation${if (conversations.size == 1) "" else "s"}"
+                            else -> "No messages yet"
+                        },
                         icon = Icons.AutoMirrored.Filled.Chat,
                         iconBgColor = TrailMeshColors.MountainBlue.copy(alpha = 0.15f),
                         iconTint = TrailMeshColors.MountainBlue,
-                        badgeCount = messages.size.takeIf { it > 0 },
-                        onClick = {
-                            val targetPeerId = peers.firstOrNull()?.peerId ?: Message.BROADCAST_DESTINATION
-                            onOpenChat(targetPeerId)
-                        },
+                        badgeCount = unreadCount.takeIf { it > 0 },
+                        onClick = onOpenChats,
                         modifier = Modifier.weight(1f)
                     )
 

@@ -53,6 +53,13 @@ enum class TransferStatus {
     RETRYING
 }
 
+/** Physical link used for a photo transfer. Runtime-only, not persisted. */
+enum class TransferTransport {
+    UNKNOWN,
+    BLE,
+    CLASSIC
+}
+
 enum class ProximityLevel {
     NEAR,       // RSSI > -65 dBm
     MEDIUM,     // -65 dBm to -85 dBm

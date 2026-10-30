@@ -53,6 +53,10 @@ class StoreAndForwardEngine(
         Log.d(TAG, "[STORE_FWD] Evaluating ${pendingMessages.size} queued/retrying messages")
 
         for (message in pendingMessages) {
+            // Image content is chunked and has its own transfer pipeline; this
+            // engine only retries single-packet messages.
+            if (message.isImage) continue
+
             if (message.retryCount >= Message.MAX_RETRIES) {
                 Log.w(TAG, "[STORE_FWD] Message ${message.messageId} reached max retries (${Message.MAX_RETRIES}). Marking FAILED.")
                 messageRepository.updateMessageStatus(message.messageId, MessageStatus.FAILED)

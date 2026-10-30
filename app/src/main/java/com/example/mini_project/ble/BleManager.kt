@@ -167,6 +167,25 @@ class BleManager(
         gattClient.sendPacket(targetAddress, packet, onComplete)
     }
 
+    /**
+     * Image chunks require an acknowledged GATT write so progress and retries
+     * reflect reality. This path always uses the GATT client first (queueing
+     * and connecting on demand) and only falls back to a ready CCCD notify
+     * after a confirmed write failure.
+     */
+    fun sendPacketConfirmed(targetAddress: String, packet: MeshPacket, onComplete: (Boolean) -> Unit) {
+        gattClient.sendPacket(targetAddress, packet) { ok ->
+            if (ok) {
+                onComplete(true)
+            } else if (gattServer.isNotificationReady(targetAddress)) {
+                Log.w(TAG, "[BLE_MGR] Confirmed write failed, falling back to server notify for $targetAddress")
+                onComplete(gattServer.sendPacket(targetAddress, packet))
+            } else {
+                onComplete(false)
+            }
+        }
+    }
+
     fun broadcastPacket(packet: MeshPacket) {
         val targets = (gattServer.getConnectedClients() + gattClient.getConnectedAddresses()).toSet()
         targets.forEach { address ->

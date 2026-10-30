@@ -94,6 +94,87 @@ class MessageForwarderUnitTest {
     }
 
     @Test
+    fun testImagePacketsSharingOneTransferIdAreAllDelivered() {
+        val transferId = UUID.randomUUID()
+        val delivered = mutableListOf<Message>()
+        forwarder.onMessageDeliveredLocally = { delivered.add(it) }
+
+        // One image transfer deliberately reuses the same UUID for START,
+        // every CHUNK and END. Before image-aware dedupe only the first packet
+        // reached local delivery; the rest were dropped as duplicates.
+        val start = MeshPacket.create(
+            type = MessageType.IMAGE_START,
+            messageId = transferId,
+            sourceId = "TM-ALICE",
+            destinationId = "TM-LOCAL",
+            trekId = "TRK-1",
+            priority = PacketPriority.LOW,
+            sequenceNumber = 0,
+            totalChunks = 3,
+            payload = "transfer|3|300|abc".toByteArray(StandardCharsets.UTF_8)
+        )
+        val chunk0 = MeshPacket.create(
+            type = MessageType.IMAGE_CHUNK,
+            messageId = transferId,
+            sourceId = "TM-ALICE",
+            destinationId = "TM-LOCAL",
+            trekId = "TRK-1",
+            priority = PacketPriority.LOW,
+            sequenceNumber = 0,
+            totalChunks = 3,
+            payload = ByteArray(100) { 1 }
+        )
+        val chunk1 = MeshPacket.create(
+            type = MessageType.IMAGE_CHUNK,
+            messageId = transferId,
+            sourceId = "TM-ALICE",
+            destinationId = "TM-LOCAL",
+            trekId = "TRK-1",
+            priority = PacketPriority.LOW,
+            sequenceNumber = 1,
+            totalChunks = 3,
+            payload = ByteArray(100) { 2 }
+        )
+        val chunk2 = MeshPacket.create(
+            type = MessageType.IMAGE_CHUNK,
+            messageId = transferId,
+            sourceId = "TM-ALICE",
+            destinationId = "TM-LOCAL",
+            trekId = "TRK-1",
+            priority = PacketPriority.LOW,
+            sequenceNumber = 2,
+            totalChunks = 3,
+            payload = ByteArray(100) { 3 }
+        )
+        val end = MeshPacket.create(
+            type = MessageType.IMAGE_END,
+            messageId = transferId,
+            sourceId = "TM-ALICE",
+            destinationId = "TM-LOCAL",
+            trekId = "TRK-1",
+            priority = PacketPriority.LOW,
+            sequenceNumber = 3,
+            totalChunks = 3,
+            payload = ByteArray(0)
+        )
+
+        listOf(start, chunk0, chunk1, chunk2, end).forEach { packet ->
+            assertEquals(
+                ForwardingResult.DELIVERED_LOCALLY,
+                forwarder.processIncomingPacket(packet, "AA:BB:CC:01")
+            )
+        }
+
+        assertEquals(5, delivered.size)
+
+        // A retransmitted chunk must still be suppressed.
+        assertEquals(
+            ForwardingResult.DUPLICATE,
+            forwarder.processIncomingPacket(chunk1, "AA:BB:CC:01")
+        )
+    }
+
+    @Test
     fun testRelayPacketWhenDestinationIsNotMe() {
         // Topology: TM-ALICE -> TM-LOCAL (me) -> TM-BOB
         graph.addEdge("TM-LOCAL", "TM-BOB")

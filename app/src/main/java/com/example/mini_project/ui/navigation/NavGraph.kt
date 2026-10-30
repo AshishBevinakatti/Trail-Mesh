@@ -11,6 +11,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.screens.chat.ChatScreen
+import com.example.mini_project.ui.screens.chat.ChatsScreen
 import com.example.mini_project.ui.screens.diagnostics.DiagnosticsScreen
 import com.example.mini_project.ui.screens.diagnostics.MessageDetailsScreen
 import com.example.mini_project.ui.screens.home.HomeScreen
@@ -74,7 +75,7 @@ fun AppNavGraph(
                 onViewTopology = { navController.navigate(Screen.Topology.route) },
                 onTriggerSos = { navController.navigate(Screen.Sos.route) },
                 onOpenTrekDashboard = { navController.navigate(Screen.TrekDashboard.route) },
-                onOpenChat = { peerId -> navController.navigate(Screen.Chat.createRoute(peerId)) },
+                onOpenChats = { navController.navigate(Screen.Chats.route) },
                 onOpenSettings = { navController.navigate(Screen.Settings.route) },
                 onOpenProfile = { navController.navigate(Screen.Profile.route) }
             )
@@ -142,6 +143,17 @@ fun AppNavGraph(
                 onBackClick = { navController.popBackStack() },
                 onNodeSelected = { peerId ->
                     navController.navigate(Screen.RouteToFriend.route)
+                }
+            )
+        }
+
+        // Chats inbox: every user this device has messaged, including offline.
+        composable(Screen.Chats.route) {
+            ChatsScreen(
+                viewModel = viewModel,
+                onBackClick = { navController.popBackStack() },
+                onOpenChat = { peerId ->
+                    navController.navigate(Screen.Chat.createRoute(peerId))
                 }
             )
         }

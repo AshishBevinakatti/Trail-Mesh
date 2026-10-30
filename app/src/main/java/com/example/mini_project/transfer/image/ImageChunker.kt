@@ -13,13 +13,13 @@ import java.util.UUID
 object ImageChunker {
     /**
      * 320 bytes fits comfortably within negotiated 512-byte MTU when combined
-     * with the 71-byte MeshPacket header and transport overhead.
+     * with the 72-byte MeshPacket header and transport overhead.
      */
     const val DEFAULT_CHUNK_SIZE = 320
+    const val MAX_IMAGE_BYTES = 5 * 1024 * 1024
+    const val MAX_CHUNKS = 32_000
 
-    /**
-     * Compute hex-encoded SHA-256 checksum for image integrity verification.
-     */
+    /** Compute hex-encoded SHA-256 checksum for image integrity verification. */
     fun computeSha256(data: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val hash = digest.digest(data)
@@ -40,8 +40,16 @@ object ImageChunker {
         imageData: ByteArray,
         chunkSize: Int = DEFAULT_CHUNK_SIZE
     ): List<MeshPacket> {
+        require(chunkSize > 0) { "chunkSize must be > 0" }
+        require(imageData.isNotEmpty()) { "imageData must not be empty" }
+        require(imageData.size <= MAX_IMAGE_BYTES) {
+            "Image is too large for mesh transfer (${imageData.size} bytes > $MAX_IMAGE_BYTES)"
+        }
         val sha256 = computeSha256(imageData)
-        val numChunks = if (imageData.isEmpty()) 1 else (imageData.size + chunkSize - 1) / chunkSize
+        val numChunks = (imageData.size + chunkSize - 1) / chunkSize
+        require(numChunks <= MAX_CHUNKS) {
+            "Image needs too many chunks ($numChunks > $MAX_CHUNKS); increase chunk size"
+        }
         val packets = mutableListOf<MeshPacket>()
 
         // 1. IMAGE_START packet

@@ -84,10 +84,35 @@ class MessageForwarder(
         }
     }
 
+    private fun isImagePacket(type: MessageType): Boolean =
+        type == MessageType.IMAGE_START || type == MessageType.IMAGE_CHUNK || type == MessageType.IMAGE_END
+
+    /**
+     * One image transfer reuses the same transfer UUID for START, every CHUNK
+     * and END. Dedupe must therefore include the packet type and chunk index,
+     * otherwise the receiver drops the whole image after the first packet.
+     */
+    private fun dedupeKey(packet: MeshPacket): String {
+        val type = packet.header.type
+        return if (isImagePacket(type)) {
+            "${packet.header.messageId}:${type.ordinal}:${packet.header.sequenceNumber}"
+        } else {
+            packet.header.messageId.toString()
+        }
+    }
+
     var onMessageDeliveredLocally: ((Message) -> Unit)? = null
     var onMessageStatusUpdated: ((String, MessageStatus) -> Unit)? = null
 
     fun sendOutgoingMessage(message: Message, onComplete: (MessageStatus) -> Unit) {
+        // Image content is chunked and scheduled separately; sending its local
+        // file-path payload as a TEXT packet would corrupt the transfer.
+        if (isImagePacket(message.type)) {
+            Log.w(TAG, "[FWD] sendOutgoingMessage() called for image packet type ${message.type}, ignoring")
+            onComplete(MessageStatus.FAILED)
+            return
+        }
+
         val messageIdUuid = try {
             UUID.fromString(message.messageId)
         } catch (e: Exception) {
@@ -279,7 +304,7 @@ class MessageForwarder(
         // our original E2E ACK was lost (link flap) and the sender is retrying —
         // so re-send the ACK instead of silently dropping. This is what finally
         // flips the sender's hourglass to double-tick.
-        if (!duplicateFilter.markSeen(packet.header.messageId)) {
+        if (!duplicateFilter.markSeen(dedupeKey(packet))) {
             if (isForMe && (packet.header.type == MessageType.TEXT || packet.header.type == MessageType.SOS) &&
                 destination != Message.BROADCAST_DESTINATION
             ) {
@@ -334,8 +359,13 @@ class MessageForwarder(
             }
             onMessageDeliveredLocally?.invoke(incomingMessage)
 
-            // Return End-to-End ACK back to source if unicast
-            if (destination != Message.BROADCAST_DESTINATION && packet.header.type != MessageType.PEER_INFO) {
+            // Return End-to-End ACK back to source if unicast.
+            // Image packets are acknowledged only once, after the whole image
+            // has been reassembled and SHA-256 verified (see sendImageDeliveredAck).
+            if (destination != Message.BROADCAST_DESTINATION &&
+                packet.header.type != MessageType.PEER_INFO &&
+                !isImagePacket(packet.header.type)
+            ) {
                 sendDeliveryAck(packet.header.sourceId, packet.header.messageId, packet.header.trekId)
             }
 
@@ -382,6 +412,17 @@ class MessageForwarder(
             Log.d(TAG, "[FWD] Intermediate relay broken. Buffering packet ${packet.header.messageId}")
             return ForwardingResult.QUEUED_FOR_ROUTE
         }
+    }
+
+    /**
+     * Called by the image layer after a full image was reassembled and its
+     * SHA-256 verified. This is the only ACK for an image transfer; per-chunk
+     * ACKs are intentionally not sent (they would flood the MEDIUM queue and
+     * starve the LOW-priority chunks).
+     */
+    fun sendImageDeliveredAck(destinationId: String, transferId: UUID, trekId: String) {
+        if (destinationId.isBlank() || destinationId == Message.BROADCAST_DESTINATION) return
+        sendDeliveryAck(destinationId, transferId, trekId)
     }
 
     private fun sendDeliveryAck(destinationId: String, messageId: UUID, trekId: String) {

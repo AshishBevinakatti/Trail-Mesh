@@ -27,4 +27,9 @@ data class Message(
 
     val isSos: Boolean
         get() = type == MessageType.SOS || priority == PacketPriority.HIGH
+
+    val isImage: Boolean
+        get() = type == MessageType.IMAGE_START ||
+                type == MessageType.IMAGE_CHUNK ||
+                type == MessageType.IMAGE_END
 }

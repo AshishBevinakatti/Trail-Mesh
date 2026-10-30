@@ -18,6 +18,9 @@ import com.example.mini_project.ble.BleConstants
 import com.example.mini_project.ble.protocol.MeshPacket
 import com.example.mini_project.ble.protocol.PacketSerializer
 import com.example.mini_project.ui.screens.permissions.PermissionUtils
+import java.io.ByteArrayOutputStream
+import java.util.UUID
+import java.util.TreeMap
 import java.util.concurrent.ConcurrentHashMap
 
 class GattServerManager(
@@ -30,6 +33,13 @@ class GattServerManager(
     }
 
     private var gattServer: BluetoothGattServer? = null
+
+    /** GATT long writes arrive as offset fragments followed by onExecuteWrite. */
+    private class PreparedWriteBuffer(val characteristicUuid: UUID) {
+        val parts = TreeMap<Int, ByteArray>()
+    }
+
+    private val preparedWrites = ConcurrentHashMap<String, PreparedWriteBuffer>()
     private val connectedClients = ConcurrentHashMap<String, BluetoothDevice>()
     // MACs that completed CCCD write (TX notifications actually enabled).
     // notifyCharacteristicChanged returns SUCCESS even when CCCD is off on some
@@ -49,6 +59,7 @@ class GattServerManager(
                 Log.d(TAG, "[GATT_SRV] Remote client disconnected: $address")
                 connectedClients.remove(address)
                 notifyReadyClients.remove(address)
+                preparedWrites.remove(address)
                 onClientConnectionChanged(device, false)
             }
         }
@@ -73,14 +84,76 @@ class GattServerManager(
                 }
             }
 
-            if (characteristic.uuid == BleConstants.CHAR_RX_UUID && value != null) {
-                val packet = PacketSerializer.deserialize(value)
-                if (packet != null) {
-                    Log.d(TAG, "[GATT_SRV] Valid packet received from ${device.address}: type=${packet.header.type}, id=${packet.header.messageId}")
-                    onPacketReceived(packet, device)
-                } else {
-                    Log.w(TAG, "[GATT_SRV] Received corrupted or invalid packet bytes (${value.size} bytes)")
+            if (characteristic.uuid != BleConstants.CHAR_RX_UUID || value == null) return
+
+            // A value larger than MTU-3 is delivered as a prepared long write.
+            // Accumulate fragments by offset and deliver only on execute; the
+            // old code tried to deserialize every fragment and dropped them.
+            if (preparedWrite) {
+                val buffer = preparedWrites.getOrPut(device.address) {
+                    PreparedWriteBuffer(characteristic.uuid)
                 }
+                synchronized(buffer) {
+                    if (buffer.characteristicUuid != characteristic.uuid) {
+                        buffer.parts.clear()
+                    }
+                    buffer.parts[offset] = value.copyOf()
+                }
+                Log.d(
+                    TAG,
+                    "[GATT_SRV] Prepared write fragment ${value.size}B at $offset from ${device.address}"
+                )
+                return
+            }
+
+            val packet = PacketSerializer.deserialize(value)
+            if (packet != null) {
+                Log.d(TAG, "[GATT_SRV] Valid packet received from ${device.address}: type=${packet.header.type}, id=${packet.header.messageId}")
+                onPacketReceived(packet, device)
+            } else {
+                Log.w(TAG, "[GATT_SRV] Received corrupted or invalid packet bytes (${value.size} bytes)")
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onExecuteWrite(device: BluetoothDevice, requestId: Int, execute: Boolean) {
+            super.onExecuteWrite(device, requestId, execute)
+            val buffer = preparedWrites.remove(device.address)
+            // Acknowledge the GATT transaction first so the sender's write
+            // timeout cannot fire while the packet is being processed.
+            try {
+                gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+            } catch (e: Exception) {
+                Log.e(TAG, "[GATT_SRV] Error sending execute response: ${e.message}")
+            }
+            if (!execute || buffer == null) return
+
+            val assembled = ByteArrayOutputStream()
+            var contiguous = true
+            synchronized(buffer) {
+                for ((offset, part) in buffer.parts) {
+                    if (offset != assembled.size()) {
+                        contiguous = false
+                        break
+                    }
+                    assembled.write(part)
+                }
+            }
+            val bytes = assembled.toByteArray()
+            val packet = if (contiguous) PacketSerializer.deserialize(bytes) else null
+            if (packet != null) {
+                Log.d(
+                    TAG,
+                    "[GATT_SRV] Long-write packet from ${device.address}: " +
+                        "type=${packet.header.type}, id=${packet.header.messageId}, ${bytes.size}B"
+                )
+                onPacketReceived(packet, device)
+            } else {
+                Log.w(
+                    TAG,
+                    "[GATT_SRV] Rejected long write from ${device.address} " +
+                        "(contiguous=$contiguous, ${bytes.size}B)"
+                )
             }
         }
 
@@ -229,6 +302,7 @@ class GattServerManager(
         gattServer = null
         connectedClients.clear()
         notifyReadyClients.clear()
+        preparedWrites.clear()
         Log.d(TAG, "[GATT_SRV] GATT server closed")
     }
 }

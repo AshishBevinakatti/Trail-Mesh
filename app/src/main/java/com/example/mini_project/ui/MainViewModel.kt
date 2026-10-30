@@ -2,6 +2,7 @@ package com.example.mini_project.ui
 
 import android.app.Application
 import android.bluetooth.BluetoothAdapter
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.mini_project.ble.BleManager
@@ -9,18 +10,25 @@ import com.example.mini_project.ble.advertiser.BeaconPayload
 import com.example.mini_project.ble.protocol.MeshPacket
 import com.example.mini_project.data.database.TrailMeshDatabase
 import com.example.mini_project.data.preferences.UserPreferences
+import com.example.mini_project.data.repository.ConversationReadRepository
+import com.example.mini_project.data.repository.ImageTransferRepository
 import com.example.mini_project.data.repository.MessageRepository
 import com.example.mini_project.data.repository.PeerRepository
 import com.example.mini_project.data.repository.RouteRepository
 import com.example.mini_project.data.repository.TrekRepository
+import com.example.mini_project.domain.conversation.ConversationBuilder
 import com.example.mini_project.domain.model.ConnectionState
+import com.example.mini_project.domain.model.Conversation
 import com.example.mini_project.domain.model.ImageTransfer
 import com.example.mini_project.domain.model.Message
 import com.example.mini_project.domain.model.MessageStatus
 import com.example.mini_project.domain.model.MessageType
 import com.example.mini_project.domain.model.PacketPriority
 import com.example.mini_project.domain.model.Peer
+import com.example.mini_project.domain.model.PeerIdentity
 import com.example.mini_project.domain.model.Route
+import com.example.mini_project.domain.model.TransferStatus
+import com.example.mini_project.domain.model.TransferTransport
 import com.example.mini_project.mesh.forwarding.DuplicatePacketFilter
 import com.example.mini_project.mesh.forwarding.ForwardingResult
 import com.example.mini_project.mesh.forwarding.MessageForwarder
@@ -33,13 +41,26 @@ import com.example.mini_project.resource.battery.BatteryOptimizer
 import com.example.mini_project.resource.battery.PowerMode
 import com.example.mini_project.security.CryptoManager
 import com.example.mini_project.sos.SosManager
+import com.example.mini_project.transfer.classic.ClassicImageProtocol
+import com.example.mini_project.transfer.classic.ClassicImageTransport
+import com.example.mini_project.transfer.classic.ClassicIncomingImage
+import com.example.mini_project.transfer.classic.ClassicSendResult
 import com.example.mini_project.transfer.image.ImageChunker
+import com.example.mini_project.transfer.image.ImagePrepareResult
+import com.example.mini_project.transfer.image.ImagePreparer
+import com.example.mini_project.transfer.image.ImageQualityPreset
 import com.example.mini_project.transfer.image.ImageReassembler
+import com.example.mini_project.transfer.image.ImageStore
+import com.example.mini_project.transfer.image.ReassemblySession
 import com.example.mini_project.transfer.scheduler.PriorityPacketScheduler
 import com.example.mini_project.ui.screens.permissions.PermissionUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -50,7 +71,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.resume
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -62,6 +86,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val peerRepository = PeerRepository(database)
     val trekRepository = TrekRepository(database)
     val routeRepository = RouteRepository(database)
+    val imageTransferRepository = ImageTransferRepository(database)
+    val conversationReadRepository = ConversationReadRepository(database)
 
     val peerManager = PeerManager(localNodeId = localNodeId, scope = viewModelScope)
     val topologyGraph = TopologyGraph()
@@ -72,6 +98,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val packetScheduler = PriorityPacketScheduler(packetPacingMs = 35L)
 
     lateinit var bleManager: BleManager
+    lateinit var classicImageTransport: ClassicImageTransport
     lateinit var messageForwarder: MessageForwarder
     lateinit var routeRecoveryEngine: RouteRecoveryEngine
     lateinit var storeAndForwardEngine: StoreAndForwardEngine
@@ -88,8 +115,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _messages = MutableStateFlow<List<Message>>(emptyList())
     val messages: StateFlow<List<Message>> = _messages.asStateFlow()
 
+    // Peers restored from SQLite so chats remain reachable after a restart or
+    // after the peer walks out of BLE range. They are UI-only: stale entries
+    // are never injected into PeerManager or the routing topology.
+    private val _knownPeers = MutableStateFlow<List<Peer>>(emptyList())
+    val knownPeers: StateFlow<List<Peer>> = _knownPeers.asStateFlow()
+
+    private val _conversationReads = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val conversationReads: StateFlow<Map<String, Long>> = _conversationReads.asStateFlow()
+
+    /** Live peers override saved peers; saved peers provide offline history. */
+    val allPeers: StateFlow<List<Peer>> = combine(peers, knownPeers) { live, known ->
+        val liveKeys = live.map { PeerIdentity.normalize(it.peerId) }.toSet()
+        val merged = LinkedHashMap<String, Peer>()
+        known.forEach { peer ->
+            val key = PeerIdentity.normalize(peer.peerId)
+            if (key.isNotBlank()) {
+                // Never trust a persisted CONNECTED state after a cold start.
+                merged[key] = peer.copy(connectionState = ConnectionState.DISCONNECTED)
+            }
+        }
+        live.forEach { peer ->
+            val key = PeerIdentity.normalize(peer.peerId)
+            if (key.isNotBlank()) merged[key] = peer
+        }
+        merged.values.sortedWith(
+            compareByDescending<Peer> {
+                PeerIdentity.normalize(it.peerId) in liveKeys
+            }.thenByDescending { it.lastSeen }
+                .thenBy { it.displayName.lowercase() }
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val conversations: StateFlow<List<Conversation>> = combine(
+        _messages,
+        allPeers,
+        peers,
+        _conversationReads
+    ) { messages, all, live, reads ->
+        ConversationBuilder.build(
+            messages = messages,
+            peers = all,
+            onlinePeerIds = live.map { it.peerId }.toSet(),
+            localNodeId = localNodeId,
+            readMarkers = reads
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     private val _transfers = MutableStateFlow<List<ImageTransfer>>(emptyList())
     val transfers: StateFlow<List<ImageTransfer>> = _transfers.asStateFlow()
+
+    private val _imageEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val imageEvents: SharedFlow<String> = _imageEvents.asSharedFlow()
+
+    // Prevents two completion callbacks (last chunk + IMAGE_END) from saving
+    // the same incoming image twice.
+    private val finalizingTransfers = ConcurrentHashMap.newKeySet<String>()
+    /** Fails an outgoing BLE photo if all chunks were written but no ACK arrives. */
+    private val imageAckWatchdogs = ConcurrentHashMap<String, Job>()
 
     private val _routes = MutableStateFlow<List<Route>>(emptyList())
     val routes: StateFlow<List<Route>> = _routes.asStateFlow()
@@ -136,6 +219,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isScanning = bleManager.isScanning
         isBluetoothEnabled = bleManager.isBluetoothEnabled
 
+        // Bluetooth Classic RFCOMM is used only for direct photo transfers.
+        // Text, SOS, discovery and multi-hop relay stay on the BLE mesh.
+        classicImageTransport = ClassicImageTransport(
+            context = application,
+            scope = viewModelScope,
+            onImageReceived = { image -> handleClassicIncomingImage(image) },
+            onLog = { message -> android.util.Log.d("MainViewModel", "[CLASSIC] $message") }
+        )
+
         messageForwarder = MessageForwarder(
             localNodeId = localNodeId,
             graph = topologyGraph,
@@ -144,11 +236,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             peerManager = peerManager,
             bleManager = bleManager
         )
-        messageForwarder.onMessageDeliveredLocally = { _ ->
-            _messages.value = messageRepository.getAllMessages()
+        messageForwarder.onMessageDeliveredLocally = { message ->
+            // Image chunks are handled by the reassembler; avoid a full message
+            // table read for each of the hundreds of chunks in one photo.
+            if (!message.isImage) {
+                _messages.value = messageRepository.getAllMessages()
+            }
         }
-        messageForwarder.onMessageStatusUpdated = { _, _ ->
+        messageForwarder.onMessageStatusUpdated = { id, status ->
             _messages.value = messageRepository.getAllMessages()
+            if (status == MessageStatus.DELIVERED) {
+                markTransferDelivered(id)
+            }
         }
         // Live crypto reference: re-read on every send so trek changes
         // (create/join/leave rotate the passkey) take effect immediately.
@@ -192,6 +291,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Load persisted messages and routes from local Room database
         _messages.value = messageRepository.getAllMessages()
         _routes.value = routeRepository.getAllValidRoutes()
+        _transfers.value = imageTransferRepository.getAll()
 
         // Clean up any legacy self-peer records from database
         peerRepository.deletePeer(localNodeId)
@@ -199,12 +299,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             peerRepository.deletePeer(localNodeId.take(6))
         }
 
+        // Restore saved peers/read markers only after the self-peer cleanup.
+        _knownPeers.value = peerRepository.getAllPeers().map {
+            it.copy(connectionState = ConnectionState.DISCONNECTED)
+        }
+        // Older databases may have stored a Bluetooth address or a legacy ID
+        // as the marker key. Fold those aliases onto the canonical peer ID.
+        val storedReads = conversationReadRepository.getAllReads()
+            .mapKeys { PeerIdentity.normalize(it.key) }
+            .toMutableMap()
+        _knownPeers.value.forEach { peer ->
+            val peerKey = PeerIdentity.normalize(peer.peerId)
+            val aliasRead = listOfNotNull(peer.peerId, peer.bluetoothAddress)
+                .mapNotNull { storedReads[PeerIdentity.normalize(it)] }
+                .maxOrNull()
+            if (aliasRead != null) {
+                storedReads[peerKey] = maxOf(storedReads[peerKey] ?: Long.MIN_VALUE, aliasRead)
+            }
+        }
+        _conversationReads.value = storedReads
+
         refreshPermissions()
 
         // Sync topology, route recovery, and persist peers
         peerManager.onPeerDiscovered = { peer ->
             if (!peerManager.isSelfNode(peer.peerId)) {
-                peerRepository.savePeer(peer)
+                persistPeer(peer)
                 topologyGraph.addEdge(localNodeId, peer.peerId)
                 _adjacencyList.value = topologyGraph.getSnapshot()
                 val directRoute = Route.direct(localNodeId, peer.peerId)
@@ -217,6 +337,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         peerManager.onPeerLost = { lostPeerId ->
             peerRepository.updateConnectionState(lostPeerId, ConnectionState.DISCONNECTED)
+            val lostKey = PeerIdentity.normalize(lostPeerId)
+            _knownPeers.value = _knownPeers.value.map { known ->
+                if (PeerIdentity.normalize(known.peerId) == lostKey) {
+                    known.copy(connectionState = ConnectionState.DISCONNECTED)
+                } else {
+                    known
+                }
+            }
             // Beacon/GATT loss of a peer others still gossip about = my link
             // died, not the node: drop only my edge so relay paths survive.
             if (peerManager.isGossipFresh(lostPeerId)) {
@@ -229,15 +357,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             broadcastTopologyGossip()
         }
 
-        // Start priority packet scheduler worker loop
+        // Start priority packet scheduler worker loop. The send action must
+        // await the GATT result; otherwise every failed write looks successful
+        // and retries never happen.
         packetScheduler.start(viewModelScope) { scheduledItem ->
             val target = scheduledItem.destinationAddress
             if (target != null) {
-                var ok = false
-                bleManager.sendPacket(target, scheduledItem.packet) { success ->
-                    ok = success
-                }
-                true
+                sendPacketAwait(target, scheduledItem.packet)
             } else {
                 broadcastPacket(scheduledItem.packet)
                 true
@@ -254,6 +380,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_permissionsGranted.value && bleManager.isBluetoothEnabled.value) {
             startMeshRadio()
         }
+    }
+
+    /** Saves a peer and keeps the offline-friendly UI cache in sync. */
+    private fun persistPeer(peer: Peer) {
+        peerRepository.savePeer(peer)
+        val key = PeerIdentity.normalize(peer.peerId)
+        _knownPeers.value = _knownPeers.value
+            .filterNot { PeerIdentity.normalize(it.peerId) == key } + peer
     }
 
     private var gossipJob: kotlinx.coroutines.Job? = null
@@ -313,7 +447,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (peerManager.getPeer(senderId) != null) {
             if (gossip.displayName.isNotBlank()) {
                 peerManager.updatePeerDisplayName(senderId, gossip.displayName)
-                peerManager.getPeer(senderId)?.let { peerRepository.savePeer(it) }
+                peerManager.getPeer(senderId)?.let { persistPeer(it) }
             }
         } else {
             peerManager.noteGossipedPeer(senderId, gossip.displayName, trekId)
@@ -338,6 +472,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Last broadcast fan-out size, observed by the SOS screen ("pulse reached N").
     private val _lastBroadcastReach = MutableStateFlow(-1)
     val lastBroadcastReach: StateFlow<Int> = _lastBroadcastReach.asStateFlow()
+
+    /**
+     * Bridges the callback-based GATT write into a suspending result so the
+     * scheduler can retry genuine failures and report per-image progress.
+     */
+    private suspend fun sendPacketAwait(targetAddress: String, packet: MeshPacket): Boolean {
+        // GattClientManager now bounds connect/discovery/write waits (~32 s
+        // worst case), so this outer guard only catches a wedged stack.
+        return withTimeoutOrNull(40_000L) {
+            suspendCancellableCoroutine { continuation ->
+                try {
+                    bleManager.sendPacketConfirmed(targetAddress, packet) { success ->
+                        if (continuation.isActive) continuation.resume(success)
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.w("MainViewModel", "[TX] sendPacket failed: ${e.message}")
+                    if (continuation.isActive) continuation.resume(false)
+                }
+            }
+        } ?: false
+    }
 
     fun broadcastPacket(packet: MeshPacket) {
         // Fan out to ALL known peers with a BT address (connected + discovered),
@@ -365,6 +520,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val btEnabled = bleManager.refreshBluetoothState()
         if (granted && btEnabled && !isAdvertising.value) {
             startMeshRadio()
+        } else if (!granted) {
+            classicImageTransport.stop()
         }
     }
 
@@ -378,6 +535,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             displayName = userPreferences.getDisplayName()
         )
         bleManager.startMeshServices(payload)
+        // Classic photo listener runs alongside BLE; text/SOS/relay remain BLE.
+        classicImageTransport.start()
     }
 
     private fun updateMeshBeacon() {
@@ -498,6 +657,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Manual resend from tapping a stuck/failed bubble: fresh retry budget. */
     fun resendMessage(messageId: String) {
+        val current = messageRepository.getMessage(messageId) ?: return
+        if (current.isImage) {
+            notifyImage("Photo transfers cannot be retried. Please send the photo again.")
+            return
+        }
         val msg = messageRepository.resetMessageForRetry(messageId) ?: return
         _messages.value = messageRepository.getAllMessages()
         messageForwarder.sendOutgoingMessage(msg) { _ ->
@@ -505,25 +669,454 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun sendImageTransfer(destinationId: String, imageBytes: ByteArray) {
+    /**
+     * Send a gallery/camera image. The source is hard-capped at 5 MB and is
+     * always downscaled/JPEG-compressed before chunking.
+     */
+    fun sendImageFromUri(
+        destinationId: String,
+        uri: Uri,
+        preset: ImageQualityPreset = ImageQualityPreset.BALANCED
+    ) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                ImagePreparer.prepareFromUri(getApplication(), uri, preset)
+            }
+            when (result) {
+                is ImagePrepareResult.Success -> sendPreparedImage(destinationId, result.image, preset)
+                is ImagePrepareResult.Error -> notifyImage(result.message)
+            }
+        }
+    }
+
+    fun sendImageFromFile(
+        destinationId: String,
+        filePath: String,
+        preset: ImageQualityPreset = ImageQualityPreset.BALANCED
+    ) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                ImagePreparer.prepareFromFile(File(filePath), preset)
+            }
+            try { File(filePath).delete() } catch (e: Exception) { /* camera temp cleanup */ }
+            when (result) {
+                is ImagePrepareResult.Success -> sendPreparedImage(destinationId, result.image, preset)
+                is ImagePrepareResult.Error -> notifyImage(result.message)
+            }
+        }
+    }
+
+    /** Kept for callers that already hold raw bytes (tests/legacy screens). */
+    fun sendImageTransfer(
+        destinationId: String,
+        imageBytes: ByteArray,
+        preset: ImageQualityPreset = ImageQualityPreset.BALANCED
+    ) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                ImagePreparer.prepareFromBytes(imageBytes, preset)
+            }
+            when (result) {
+                is ImagePrepareResult.Success -> sendPreparedImage(destinationId, result.image, preset)
+                is ImagePrepareResult.Error -> notifyImage(result.message)
+            }
+        }
+    }
+
+    private suspend fun sendPreparedImage(
+        destinationId: String,
+        image: com.example.mini_project.transfer.image.PreparedImage,
+        preset: ImageQualityPreset
+    ) {
+        val destination = destinationId.trim().ifBlank { return }
+        if (!batteryOptimizer.isBulkTransferAllowed()) {
+            notifyImage("Photo sending is paused in low-battery mode. Charge the phone or switch power mode.")
+            return
+        }
+
         val activeTrekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
-        if (!batteryOptimizer.isBulkTransferAllowed()) return
+        val targetAddr = resolveSendAddress(destination)
+        if (targetAddr == null && destination != Message.BROADCAST_DESTINATION) {
+            notifyImage("No route to this hiker yet. Move closer and try again.")
+            return
+        }
 
         val transferId = UUID.randomUUID()
-        val packets = ImageChunker.chunkImage(
-            transferId = transferId,
-            sourceId = localNodeId,
-            destinationId = destinationId,
+        val transferKey = transferId.toString()
+        val localPath = withContext(Dispatchers.IO) {
+            ImageStore.saveOutgoing(getApplication(), transferId, image.bytes)
+        }
+        val sha256 = withContext(Dispatchers.Default) { ImageChunker.computeSha256(image.bytes) }
+        val now = System.currentTimeMillis()
+
+        val outgoing = Message(
+            messageId = transferKey,
+            senderId = localNodeId,
+            senderName = userPreferences.getDisplayName(),
+            destinationId = destination,
             trekId = activeTrekId,
-            imageData = imageBytes
+            type = MessageType.IMAGE_START,
+            payload = localPath,
+            priority = PacketPriority.LOW,
+            ttl = Message.DEFAULT_TTL,
+            createdAt = now,
+            status = MessageStatus.QUEUED,
+            isOutgoing = true
+        )
+        messageRepository.saveMessage(outgoing)
+        _messages.value = messageRepository.getAllMessages()
+
+        val directPeer = isDirectImageTarget(destination, targetAddr)
+        var transfer = ImageTransfer(
+            transferId = transferKey,
+            messageId = transferKey,
+            senderId = localNodeId,
+            receiverId = destination,
+            trekId = activeTrekId,
+            // Display/persistence estimate until BLE re-chunks at the live MTU.
+            totalChunks = ((image.bytes.size + 159) / 160).coerceAtLeast(1),
+            receivedChunks = 0,
+            checksum = sha256,
+            status = TransferStatus.IN_PROGRESS,
+            filePath = localPath,
+            totalBytes = image.bytes.size.toLong(),
+            createdAt = now,
+            originalBytes = image.originalBytes,
+            sentChunks = 0,
+            transport = if (directPeer) TransferTransport.CLASSIC else TransferTransport.BLE
+        )
+        upsertTransfer(transfer, persist = true)
+        messageRepository.updateMessageStatus(transferKey, MessageStatus.SENDING)
+        _messages.value = messageRepository.getAllMessages()
+        notifyImage(
+            "Sending photo: ${image.bytes.size / 1024} KB" +
+                if (directPeer) ", trying Bluetooth Classic…" else " over BLE…"
         )
 
-        val targetPeer = peerManager.getPeer(destinationId)
-        val targetAddr = targetPeer?.bluetoothAddress
+        // 1. Direct nearby peer: Bluetooth Classic is faster and has no MTU
+        //    fragmentation. It is point-to-point, so relayed/broadcast photos
+        //    always stay on the BLE mesh.
+        if (directPeer && targetAddr != null) {
+            if (classicImageTransport.start()) {
+                transfer = transfer.copy(transport = TransferTransport.CLASSIC, lastError = null)
+                upsertTransfer(transfer, persist = false)
+                val result = classicImageTransport.sendImage(
+                    targetAddress = targetAddr,
+                    senderId = localNodeId,
+                    receiverId = destination,
+                    trekId = activeTrekId,
+                    transferId = transferId,
+                    imageBytes = image.bytes,
+                    checksum = sha256,
+                    onProgress = { sent, total -> updateClassicProgress(transferKey, sent, total) }
+                )
 
-        packets.forEach { packet ->
-            packetScheduler.enqueue(packet, targetAddr)
+                val live = _transfers.value.find { it.transferId == transferKey }
+                // Cancelled while Classic was in flight: never fall back.
+                if (live?.status == TransferStatus.FAILED) return
+
+                if (result is ClassicSendResult.Success) {
+                    val completed = (live ?: transfer).copy(
+                        status = TransferStatus.COMPLETED,
+                        transport = TransferTransport.CLASSIC,
+                        sentChunks = (live ?: transfer).totalChunks,
+                        bytesTransferred = image.bytes.size.toLong(),
+                        lastError = null
+                    )
+                    upsertTransfer(completed, persist = true)
+                    messageRepository.updateMessageStatus(transferKey, MessageStatus.DELIVERED)
+                    _messages.value = messageRepository.getAllMessages()
+                    notifyImage("Photo sent over Bluetooth Classic (SHA-256 verified).")
+                    return
+                }
+
+                val reason = (result as ClassicSendResult.Failure).message
+                transfer = (live ?: transfer).copy(
+                    transport = TransferTransport.BLE,
+                    lastError = reason,
+                    bytesTransferred = 0L
+                )
+                upsertTransfer(transfer, persist = false)
+                notifyImage("Bluetooth Classic failed ($reason). Retrying over BLE…")
+            } else {
+                transfer = transfer.copy(
+                    transport = TransferTransport.BLE,
+                    lastError = "Bluetooth Classic is unavailable"
+                )
+                upsertTransfer(transfer, persist = false)
+            }
         }
+
+        // 2. BLE fallback. Wait for a confirmed GATT client link before
+        //    chunking so the chunk size matches the negotiated MTU and queued
+        //    writes cannot silently expire while connecting.
+        if (targetAddr != null) {
+            transfer = transfer.copy(
+                transport = TransferTransport.BLE,
+                lastError = transfer.lastError ?: "Connecting over BLE…"
+            )
+            upsertTransfer(transfer, persist = false)
+            if (!awaitBleLink(targetAddr)) {
+                failImageTransfer(
+                    transferKey,
+                    "Could not connect over BLE. Move closer and try again."
+                )
+                return
+            }
+            // Cancelled while the link was being established.
+            if (!isImageTransferActive(transferKey)) return
+        }
+
+        val chunkSize = chooseChunkSize(targetAddr)
+        val packets = try {
+            withContext(Dispatchers.Default) {
+                ImageChunker.chunkImage(
+                    transferId = transferId,
+                    sourceId = localNodeId,
+                    destinationId = destination,
+                    trekId = activeTrekId,
+                    imageData = image.bytes,
+                    chunkSize = chunkSize
+                )
+            }
+        } catch (e: Exception) {
+            failImageTransfer(
+                transferKey,
+                "Could not prepare photo: ${e.message ?: "unknown error"}"
+            )
+            return
+        }
+
+        val totalChunks = packets.count { it.header.type == MessageType.IMAGE_CHUNK }
+        transfer = (_transfers.value.find { it.transferId == transferKey } ?: transfer).copy(
+            totalChunks = totalChunks,
+            transport = TransferTransport.BLE,
+            lastError = null,
+            bytesTransferred = 0L
+        )
+        upsertTransfer(transfer, persist = true)
+
+        var failedToQueue = 0
+        for ((index, packet) in packets.withIndex()) {
+            // A failed write cancels the transfer while this loop is running.
+            if (!isImageTransferActive(transferKey)) return
+            var enqueued = false
+            var attempt = 0
+            while (!enqueued && attempt < 4) {
+                enqueued = packetScheduler.enqueue(
+                    packet = packet,
+                    destinationAddress = targetAddr,
+                    // Images are re-chunked/retried by the user on failure;
+                    // stacked scheduler retries were creating duplicate writes.
+                    maxRetries = 1,
+                    onSent = if (packet.header.type == MessageType.IMAGE_CHUNK) {
+                        { markImageChunkSent(transferKey) }
+                    } else null,
+                    onFailed = { attempts ->
+                        onImagePacketFailed(transferKey, attempts)
+                    }
+                )
+                if (!enqueued) {
+                    attempt++
+                    delay(50)
+                }
+            }
+            if (!enqueued) {
+                failedToQueue = packets.size - index
+                break
+            }
+        }
+
+        if (failedToQueue > 0) {
+            failImageTransfer(
+                transferKey,
+                "Photo queue is full ($failedToQueue chunks dropped). Try again.",
+                cancelQueue = false
+            )
+            return
+        }
+
+        notifyImage(
+            "Sending photo over BLE: ${image.bytes.size / 1024} KB, " +
+                "$totalChunks chunks (${preset.displayName})."
+        )
+    }
+
+    fun cancelImageTransfer(transferId: String) {
+        val uuid = try { UUID.fromString(transferId) } catch (e: Exception) { null } ?: return
+        val current = _transfers.value.find { it.transferId == transferId } ?: return
+        if (current.status == TransferStatus.COMPLETED || current.status == TransferStatus.FAILED) return
+        imageAckWatchdogs.remove(transferId)?.cancel()
+        classicImageTransport.cancel(uuid)
+        val removed = packetScheduler.cancelIf { it.packet.header.messageId == uuid }
+        messageRepository.updateMessageStatus(transferId, MessageStatus.FAILED)
+        _messages.value = messageRepository.getAllMessages()
+        upsertTransfer(
+            current.copy(status = TransferStatus.FAILED, lastError = "Cancelled"),
+            persist = true
+        )
+        notifyImage(if (removed > 0) "Photo transfer cancelled." else "Photo transfer stopped.")
+    }
+
+    private fun resolveSendAddress(destinationId: String): String? {
+        val peer = peerManager.getPeer(destinationId)
+        val direct = peer?.bluetoothAddress?.takeIf { peer.isAlive || peer.isDirectlyConnected }
+            ?: if (BluetoothAdapter.checkBluetoothAddress(destinationId)) destinationId else null
+        if (direct != null) return direct
+        val route = BfsRouter.findShortestRoute(topologyGraph, localNodeId, destinationId)
+        val nextHopId = route?.nextHopAfter(localNodeId)
+        return nextHopId?.let { peerManager.getPeer(it)?.bluetoothAddress }
+    }
+
+    /** True when the destination itself is the nearby peer (not a relay hop). */
+    private fun isDirectImageTarget(destinationId: String, targetAddress: String?): Boolean {
+        if (targetAddress == null || destinationId == Message.BROADCAST_DESTINATION) return false
+        val peer = peerManager.getPeer(destinationId)
+        if (peer?.bluetoothAddress?.equals(targetAddress, ignoreCase = true) == true &&
+            (peer.isAlive || peer.isDirectlyConnected)
+        ) return true
+        return BluetoothAdapter.checkBluetoothAddress(destinationId) &&
+            destinationId.equals(targetAddress, ignoreCase = true)
+    }
+
+    /**
+     * Conservative BLE chunk sizing: the 72-byte mesh header means a 320-byte
+     * chunk needs an MTU of 395+. On the common 247-byte MTU those packets
+     * used to become long writes that the peer could not reassemble.
+     */
+    private fun chooseChunkSize(targetAddress: String?): Int {
+        if (targetAddress == null) return 160
+        val mtu = try { bleManager.gattClient.getMtu(targetAddress) } catch (e: Exception) { 23 }
+        val payloadBudget = mtu - 3 - com.example.mini_project.ble.protocol.PacketHeader.HEADER_SIZE
+        return when {
+            payloadBudget >= ImageChunker.DEFAULT_CHUNK_SIZE -> ImageChunker.DEFAULT_CHUNK_SIZE
+            payloadBudget >= 160 -> 160
+            payloadBudget >= 100 -> 100
+            payloadBudget >= 64 -> 64
+            else -> 48
+        }
+    }
+
+    /**
+     * Connect/verify a confirmed GATT client link before an image transfer.
+     * Server notifications are intentionally not accepted here: image progress
+     * must map to acknowledged writes, not fire-and-forget notify calls.
+     */
+    private suspend fun awaitBleLink(targetAddress: String, timeoutMs: Long = 12_000L): Boolean {
+        if (bleManager.gattClient.isServiceReady(targetAddress)) return true
+        if (!bleManager.connectToPeer(targetAddress)) return false
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (bleManager.gattClient.isServiceReady(targetAddress)) return true
+            delay(200L)
+        }
+        return bleManager.gattClient.isServiceReady(targetAddress)
+    }
+
+    private fun updateClassicProgress(transferId: String, sent: Long, total: Long) {
+        val current = _transfers.value.find { it.transferId == transferId } ?: return
+        if (current.status != TransferStatus.IN_PROGRESS) return
+        upsertTransfer(
+            current.copy(
+                transport = TransferTransport.CLASSIC,
+                bytesTransferred = sent,
+                totalBytes = total,
+                lastError = null
+            ),
+            persist = false
+        )
+    }
+
+    private fun isImageTransferActive(transferId: String): Boolean =
+        _transfers.value.find { it.transferId == transferId }?.status == TransferStatus.IN_PROGRESS
+
+    private fun onImagePacketFailed(transferId: String, attempts: Int) {
+        val current = _transfers.value.find { it.transferId == transferId } ?: return
+        if (current.status != TransferStatus.IN_PROGRESS) return
+        failImageTransfer(
+            transferId,
+            "BLE photo write failed after ${attempts + 1} attempt(s). Move closer and retry."
+        )
+    }
+
+    private fun failImageTransfer(
+        transferId: String,
+        reason: String,
+        cancelQueue: Boolean = true
+    ) {
+        imageAckWatchdogs.remove(transferId)?.cancel()
+        if (cancelQueue) {
+            val uuid = try { UUID.fromString(transferId) } catch (e: Exception) { null }
+            if (uuid != null) {
+                packetScheduler.cancelIf { it.packet.header.messageId == uuid }
+            }
+        }
+        messageRepository.updateMessageStatus(transferId, MessageStatus.FAILED)
+        _messages.value = messageRepository.getAllMessages()
+        val current = _transfers.value.find { it.transferId == transferId }
+        if (current != null) {
+            upsertTransfer(
+                current.copy(status = TransferStatus.FAILED, lastError = reason),
+                persist = true
+            )
+        }
+        notifyImage("Photo failed: $reason")
+    }
+
+    private fun markImageChunkSent(transferId: String) {
+        val current = _transfers.value.find { it.transferId == transferId } ?: return
+        if (current.status != TransferStatus.IN_PROGRESS) return
+        val sent = (current.sentChunks + 1).coerceAtMost(current.totalChunks)
+        val updated = current.copy(sentChunks = sent)
+        upsertTransfer(updated, persist = sent == current.totalChunks)
+        if (sent == current.totalChunks) {
+            startImageAckWatchdog(transferId)
+        }
+    }
+
+    private fun startImageAckWatchdog(transferId: String) {
+        imageAckWatchdogs.remove(transferId)?.cancel()
+        imageAckWatchdogs[transferId] = viewModelScope.launch {
+            delay(30_000L)
+            val current = _transfers.value.find { it.transferId == transferId }
+            if (current?.status == TransferStatus.IN_PROGRESS) {
+                failImageTransfer(
+                    transferId,
+                    "All photo chunks were sent but the receiver did not confirm. Try again."
+                )
+            }
+            imageAckWatchdogs.remove(transferId)
+        }
+    }
+
+    private fun markTransferDelivered(messageId: String) {
+        imageAckWatchdogs.remove(messageId)?.cancel()
+        val current = _transfers.value.find { it.transferId == messageId } ?: return
+        if (current.status == TransferStatus.COMPLETED) return
+        upsertTransfer(
+            current.copy(
+                status = TransferStatus.COMPLETED,
+                sentChunks = current.totalChunks
+            ),
+            persist = true
+        )
+    }
+
+    private fun upsertTransfer(transfer: ImageTransfer, persist: Boolean) {
+        val next = (_transfers.value.filterNot { it.transferId == transfer.transferId } + transfer)
+            .sortedByDescending { it.createdAt }
+        _transfers.value = next
+        if (persist) {
+            try {
+                imageTransferRepository.save(transfer)
+            } catch (e: Exception) {
+                android.util.Log.w("MainViewModel", "[IMG] Could not persist transfer: ${e.message}")
+            }
+        }
+    }
+
+    private fun notifyImage(message: String) {
+        _imageEvents.tryEmit(message)
     }
 
     fun connectToPeer(deviceAddressOrPeerId: String): Boolean {
@@ -618,13 +1211,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 MessageType.IMAGE_START -> {
-                    imageReassembler.onStartPacket(packet)
+                    val session = imageReassembler.onStartPacket(packet)
+                    if (session != null) {
+                        upsertTransfer(
+                            ImageTransfer(
+                                transferId = session.transferId,
+                                messageId = session.transferId,
+                                senderId = session.sourceId,
+                                receiverId = session.destinationId,
+                                trekId = session.trekId,
+                                totalChunks = session.totalChunks,
+                                receivedChunks = session.chunks.size,
+                                checksum = session.expectedSha256,
+                                status = TransferStatus.IN_PROGRESS,
+                                totalBytes = session.totalBytes.toLong(),
+                                createdAt = session.startTime
+                            ),
+                            persist = true
+                        )
+                        if (session.isComplete) finalizeIncomingImage(session)
+                    }
                 }
 
                 MessageType.IMAGE_CHUNK -> {
                     val pair = imageReassembler.onChunkPacket(packet)
+                    if (pair != null) {
+                        val session = pair.first
+                        val current = _transfers.value.find { it.transferId == session.transferId }
+                        val updated = (current ?: ImageTransfer(
+                            transferId = session.transferId,
+                            messageId = session.transferId,
+                            senderId = session.sourceId,
+                            receiverId = session.destinationId,
+                            trekId = session.trekId,
+                            totalChunks = session.totalChunks,
+                            checksum = session.expectedSha256,
+                            totalBytes = session.totalBytes.toLong(),
+                            createdAt = session.startTime
+                        )).copy(
+                            receivedChunks = session.chunks.size,
+                            status = if (pair.second) TransferStatus.COMPLETED else TransferStatus.IN_PROGRESS
+                        )
+                        // Avoid one SQLite write per chunk; persist every 20
+                        // chunks and at completion.
+                        upsertTransfer(
+                            updated,
+                            persist = pair.second || session.chunks.size % 20 == 0
+                        )
+                        if (pair.second) finalizeIncomingImage(session)
+                    }
+                }
+
+                MessageType.IMAGE_END -> {
+                    val pair = imageReassembler.onEndPacket(packet)
                     if (pair != null && pair.second) {
-                        imageReassembler.assemble(packet.header.messageId.toString())
+                        finalizeIncomingImage(pair.first)
+                    } else {
+                        val missing = pair?.first?.getMissingChunkIndices()?.size ?: 0
+                        if (missing > 0) {
+                            android.util.Log.w(
+                                "MainViewModel",
+                                "[IMG] IMAGE_END arrived with $missing missing chunks for ${packet.header.messageId}"
+                            )
+                        }
                     }
                 }
 
@@ -642,7 +1291,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         ) {
                             if (peerManager.getPeer(senderId) != null) {
                                 peerManager.updatePeerDisplayName(senderId, newName)
-                                peerManager.getPeer(senderId)?.let { peerRepository.savePeer(it) }
+                                peerManager.getPeer(senderId)?.let { persistPeer(it) }
                             } else {
                                 peerManager.noteGossipedPeer(
                                     senderId, newName,
@@ -654,6 +1303,167 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 else -> {}
+            }
+        }
+    }
+
+    /**
+     * A complete image arrived over Bluetooth Classic. The RFCOMM layer has
+     * already checked the frame length, but we verify SHA-256 again before
+     * writing it to disk. Returning true is what triggers the sender's ACK.
+     */
+    private suspend fun handleClassicIncomingImage(image: ClassicIncomingImage): Boolean =
+        withContext(Dispatchers.IO) {
+            val transferId = image.transferId.toString()
+            if (image.receiverId != localNodeId && image.receiverId != Message.BROADCAST_DESTINATION) {
+                android.util.Log.w(
+                    "MainViewModel",
+                    "[CLASSIC] Rejected photo $transferId for ${image.receiverId} (local=$localNodeId)"
+                )
+                return@withContext false
+            }
+            if (!ClassicImageProtocol.verifyChecksum(image.bytes, image.checksum)) {
+                android.util.Log.w("MainViewModel", "[CLASSIC] SHA-256 mismatch for $transferId")
+                return@withContext false
+            }
+            // Duplicate Classic frame (sender retry): already saved, ACK again.
+            if (messageRepository.getMessage(transferId) != null) return@withContext true
+            if (!finalizingTransfers.add(transferId)) return@withContext true
+
+            try {
+                val localPath = ImageStore.saveIncoming(
+                    getApplication(), transferId, image.bytes
+                )
+                val senderName = peerManager.getPeer(image.senderId)?.displayName
+                    ?: "Node-${image.senderId}"
+                val incoming = Message(
+                    messageId = transferId,
+                    senderId = image.senderId,
+                    senderName = senderName,
+                    destinationId = image.receiverId,
+                    trekId = image.trekId,
+                    type = MessageType.IMAGE_START,
+                    payload = localPath,
+                    priority = PacketPriority.LOW,
+                    ttl = Message.DEFAULT_TTL,
+                    status = MessageStatus.DELIVERED,
+                    isOutgoing = false
+                )
+                messageRepository.saveMessage(incoming)
+                _messages.value = messageRepository.getAllMessages()
+
+                val existing = _transfers.value.find { it.transferId == transferId }
+                val completed = (existing ?: ImageTransfer(
+                    transferId = transferId,
+                    messageId = transferId,
+                    senderId = image.senderId,
+                    receiverId = image.receiverId,
+                    trekId = image.trekId,
+                    totalChunks = 1,
+                    receivedChunks = 0,
+                    checksum = image.checksum,
+                    status = TransferStatus.IN_PROGRESS,
+                    totalBytes = image.bytes.size.toLong()
+                )).copy(
+                    status = TransferStatus.COMPLETED,
+                    transport = TransferTransport.CLASSIC,
+                    receivedChunks = 1,
+                    filePath = localPath,
+                    totalBytes = image.bytes.size.toLong(),
+                    bytesTransferred = image.bytes.size.toLong(),
+                    lastError = null
+                )
+                upsertTransfer(completed, persist = true)
+                notifyIncomingChat(incoming.copy(payload = "📷 Photo"))
+                android.util.Log.d(
+                    "MainViewModel",
+                    "[CLASSIC] Received photo $transferId from ${image.senderId} (${image.bytes.size} bytes)"
+                )
+                true
+            } catch (e: Exception) {
+                android.util.Log.e(
+                    "MainViewModel",
+                    "[CLASSIC] Could not store incoming photo: ${e.message}"
+                )
+                notifyImage("Could not save received photo.")
+                false
+            } finally {
+                finalizingTransfers.remove(transferId)
+            }
+        }
+
+    /**
+     * Full image has been received: verify SHA-256, store it, insert a chat
+     * message row and send the single end-to-end delivery ACK.
+     */
+    private fun finalizeIncomingImage(session: ReassemblySession) {
+        if (!finalizingTransfers.add(session.transferId)) return
+        val bytes = imageReassembler.assemble(session.transferId)
+        if (bytes == null) {
+            finalizingTransfers.remove(session.transferId)
+            val current = _transfers.value.find { it.transferId == session.transferId }
+            if (current != null) {
+                upsertTransfer(current.copy(status = TransferStatus.FAILED), persist = true)
+            }
+            notifyImage("Photo from ${session.sourceId} failed integrity check.")
+            return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val localPath = ImageStore.saveIncoming(
+                    getApplication(), session.transferId, bytes
+                )
+                val senderName = peerManager.getPeer(session.sourceId)?.displayName
+                    ?: "Node-${session.sourceId}"
+                val incoming = Message(
+                    messageId = session.transferId,
+                    senderId = session.sourceId,
+                    senderName = senderName,
+                    destinationId = session.destinationId,
+                    trekId = session.trekId,
+                    type = MessageType.IMAGE_START,
+                    payload = localPath,
+                    priority = PacketPriority.LOW,
+                    ttl = Message.DEFAULT_TTL,
+                    status = MessageStatus.DELIVERED,
+                    isOutgoing = false
+                )
+                messageRepository.saveMessage(incoming)
+                _messages.value = messageRepository.getAllMessages()
+
+                val current = _transfers.value.find { it.transferId == session.transferId }
+                if (current != null) {
+                    upsertTransfer(
+                        current.copy(
+                            status = TransferStatus.COMPLETED,
+                            receivedChunks = current.totalChunks,
+                            filePath = localPath,
+                            totalBytes = bytes.size.toLong()
+                        ),
+                        persist = true
+                    )
+                }
+
+                notifyIncomingChat(incoming.copy(payload = "📷 Photo"))
+                val uuid = try { UUID.fromString(session.transferId) } catch (e: Exception) { null }
+                if (uuid != null) {
+                    messageForwarder.sendImageDeliveredAck(
+                        destinationId = session.sourceId,
+                        transferId = uuid,
+                        trekId = session.trekId
+                    )
+                }
+                imageReassembler.remove(session.transferId)
+                android.util.Log.d(
+                    "MainViewModel",
+                    "[IMG] Received image ${session.transferId} from ${session.sourceId} (${bytes.size} bytes)"
+                )
+            } catch (e: Exception) {
+                android.util.Log.e("MainViewModel", "[IMG] Failed to store incoming image: ${e.message}")
+                notifyImage("Could not save received photo.")
+            } finally {
+                finalizingTransfers.remove(session.transferId)
             }
         }
     }
@@ -684,19 +1494,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Called by ChatScreen on enter/exit. Opening a chat also clears any
-     * pending notification for that peer (messages already seen).
+     * pending notification and records the read marker for that conversation.
      */
     fun setActiveChat(peerId: String?) {
         activeChatPeerId = peerId?.trim()?.takeIf { it.isNotBlank() }
-        if (peerId != null) cancelChatNotification(peerId)
+        if (peerId != null) {
+            cancelChatNotification(peerId)
+            markConversationRead(peerId)
+        }
+    }
+
+    /** Persists the last-seen point so unread badges survive app restarts. */
+    fun markConversationRead(peerId: String) {
+        val key = PeerIdentity.normalize(peerId)
+        if (key.isBlank()) return
+        val now = System.currentTimeMillis()
+        conversationReadRepository.markRead(key, now)
+        _conversationReads.value = _conversationReads.value + (key to now)
     }
 
     private fun isViewingChatWith(senderId: String): Boolean {
         val active = activeChatPeerId ?: return false
-        val sender = senderId.trim()
-        return active.equals(sender, ignoreCase = true) ||
-            active.startsWith(sender, ignoreCase = true) ||
-            sender.startsWith(active, ignoreCase = true)
+        val peers = peerManager.getAllPeers() + _knownPeers.value
+        return PeerIdentity.normalize(PeerIdentity.resolve(active, peers)) ==
+            PeerIdentity.normalize(PeerIdentity.resolve(senderId, peers))
     }
 
     /**
@@ -705,7 +1526,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * resume, never a restart). One notification slot per sender.
      */
     private fun notifyIncomingChat(msg: Message) {
-        if (msg.isOutgoing || isViewingChatWith(msg.senderId)) return
+        if (msg.isOutgoing) return
+        val viewingBroadcast = msg.isBroadcast &&
+            PeerIdentity.normalize(activeChatPeerId ?: "") ==
+            PeerIdentity.normalize(Message.BROADCAST_DESTINATION)
+        if (viewingBroadcast || isViewingChatWith(msg.senderId)) return
         try {
             val app = getApplication<Application>()
             val senderLabel = msg.senderName.ifBlank { msg.senderId }
@@ -962,6 +1787,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         packetScheduler.stop()
         sosManager.clear()
         storeAndForwardEngine.stop()
+        classicImageTransport.stop()
         bleManager.cleanup()
         peerManager.destroy()
     }

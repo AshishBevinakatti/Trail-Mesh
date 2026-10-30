@@ -24,7 +24,11 @@ data class ScheduledPacket(
     val priority: PacketPriority = packet.header.priority,
     val enqueuedTime: Long = System.currentTimeMillis(),
     val maxRetries: Int = 3,
-    var retryCount: Int = 0
+    var retryCount: Int = 0,
+    /** Invoked once the radio accepted this packet (after any retries). */
+    val onSent: (() -> Unit)? = null,
+    /** Invoked once all retries are exhausted; lets the UI show a real error. */
+    val onFailed: ((attempts: Int) -> Unit)? = null
 )
 
 /**
@@ -51,7 +55,10 @@ class PriorityPacketScheduler(
 ) {
     companion object {
         const val DEFAULT_PACING_MS = 35L
-        const val MAX_QUEUE_CAPACITY_PER_PRIORITY = 500
+        // Conservative MTU-safe chunks (160 B) can need ~4x more packets than
+        // 320 B chunks. Keep enough headroom for a large compressed photo
+        // while still bounding memory if a sender goes rogue.
+        const val MAX_QUEUE_CAPACITY_PER_PRIORITY = 20_000
     }
 
     private val highQueue = ConcurrentLinkedQueue<ScheduledPacket>()
@@ -89,13 +96,17 @@ class PriorityPacketScheduler(
     fun enqueue(
         packet: MeshPacket,
         destinationAddress: String? = null,
-        maxRetries: Int = 3
+        maxRetries: Int = 3,
+        onSent: (() -> Unit)? = null,
+        onFailed: ((attempts: Int) -> Unit)? = null
     ): Boolean {
         val item = ScheduledPacket(
             packet = packet,
             destinationAddress = destinationAddress,
             priority = packet.header.priority,
-            maxRetries = maxRetries
+            maxRetries = maxRetries,
+            onSent = onSent,
+            onFailed = onFailed
         )
 
         val targetQueue = when (item.priority) {
@@ -169,12 +180,18 @@ class PriorityPacketScheduler(
                         val success = sendAction(item)
                         if (success) {
                             _totalSent++
+                            try { item.onSent?.invoke() } catch (e: Exception) { /* listener must never break pacing */ }
                         } else if (item.retryCount < item.maxRetries) {
                             // Re-enqueue for retry
                             item.retryCount++
                             requeue(item)
                         } else {
                             _totalDropped++
+                            try {
+                                item.onFailed?.invoke(item.retryCount)
+                            } catch (e: Exception) {
+                                // A failure listener must never stop the worker.
+                            }
                         }
 
                         // Maintain BLE inter-packet spacing

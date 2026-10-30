@@ -11,6 +11,8 @@ import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.example.mini_project.ble.BleConstants
 import com.example.mini_project.ble.protocol.MeshPacket
@@ -27,6 +29,10 @@ class GattClientManager(
 ) {
     companion object {
         private const val TAG = "GattClientManager"
+        private const val CONNECT_TIMEOUT_MS = 12_000L
+        private const val DISCOVERY_TIMEOUT_MS = 15_000L
+        private const val DISCOVERY_FALLBACK_MS = 1_500L
+        private const val WRITE_TIMEOUT_MS = 10_000L
     }
 
     private val activeConnections = ConcurrentHashMap<String, BluetoothGatt>()
@@ -38,6 +44,13 @@ class GattClientManager(
     private val connectingAddresses = Collections.synchronizedSet(mutableSetOf<String>())
     private val connectingGatts = ConcurrentHashMap<String, BluetoothGatt>()
 
+    private val handler = Handler(Looper.getMainLooper())
+    private val connectTimeouts = ConcurrentHashMap<String, Runnable>()
+    private val discoveryTimeouts = ConcurrentHashMap<String, Runnable>()
+    private val writeTimeouts = ConcurrentHashMap<String, Runnable>()
+    private val readinessTimeouts = ConcurrentHashMap<String, Runnable>()
+    private val pendingCccdAddresses = ConcurrentHashMap.newKeySet<String>()
+
     private val gattCallback = object : BluetoothGattCallback() {
 
         @SuppressLint("MissingPermission")
@@ -46,9 +59,28 @@ class GattClientManager(
             val address = gatt.device.address
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                 Log.d(TAG, "[GATT_CLI] Connected to peripheral $address. Requesting MTU 512...")
+                cancelTimeout(connectTimeouts, address)
                 connectingGatts.remove(address)
                 activeConnections[address] = gatt
                 connectingAddresses.remove(address)
+
+                // Service discovery must never depend solely on onMtuChanged:
+                // some stacks skip that callback, which used to leave the link
+                // "connected but not ready" forever and queue every image chunk.
+                scheduleTimeout(discoveryTimeouts, address, DISCOVERY_TIMEOUT_MS) {
+                    if (activeConnections[address] === gatt && servicesReady[address] != true) {
+                        Log.e(TAG, "[GATT_CLI] Service discovery timed out on $address")
+                        failLink(address, "Service discovery timed out")
+                    }
+                }
+                handler.postDelayed({
+                    if (activeConnections[address] === gatt && servicesReady[address] != true) {
+                        Log.d(TAG, "[GATT_CLI] Discovery fallback for $address (MTU callback not required)")
+                        try { gatt.discoverServices() } catch (e: Exception) {
+                            Log.e(TAG, "[GATT_CLI] Discovery fallback failed: ${e.message}")
+                        }
+                    }
+                }, DISCOVERY_FALLBACK_MS)
 
                 // Request high MTU for chunked image transfers & efficient messaging
                 val mtuRequested = try { gatt.requestMtu(BleConstants.DEFAULT_MTU) } catch (e: Exception) { false }
@@ -60,6 +92,8 @@ class GattClientManager(
                 onConnectionStateChanged(address, true)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS) {
                 Log.d(TAG, "[GATT_CLI] Disconnected from peripheral $address (status=$status)")
+                cancelAllTimeouts(address)
+                pendingCccdAddresses.remove(address)
                 connectingAddresses.remove(address)
                 connectingGatts.remove(address)?.close()
                 servicesReady.remove(address)
@@ -75,6 +109,7 @@ class GattClientManager(
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
             super.onMtuChanged(gatt, mtu, status)
             val address = gatt.device.address
+            if (activeConnections[address] !== gatt) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 mtuByAddress[address] = mtu
                 Log.d(TAG, "[GATT_CLI] Negotiated MTU=$mtu with $address. Discovering services...")
@@ -82,46 +117,76 @@ class GattClientManager(
                 mtuByAddress[address] = BleConstants.MIN_MTU
                 Log.w(TAG, "[GATT_CLI] MTU negotiation failed on $address status=$status, using MTU 23")
             }
-            try { gatt.discoverServices() } catch (e: Exception) { Log.e(TAG, "[GATT_CLI] discoverServices failed: ${e.message}") }
+            if (servicesReady[address] != true) {
+                try { gatt.discoverServices() } catch (e: Exception) { Log.e(TAG, "[GATT_CLI] discoverServices failed: ${e.message}") }
+            }
         }
 
         @SuppressLint("MissingPermission")
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             super.onDescriptorWrite(gatt, descriptor, status)
-            Log.d(TAG, "[GATT_CLI] CCCD write on ${gatt.device.address}: status=$status (notifications ${if (status == BluetoothGatt.GATT_SUCCESS) "enabled" else "FAILED"})")
+            val address = gatt.device.address
+            Log.d(TAG, "[GATT_CLI] CCCD write on $address: status=$status (notifications ${if (status == BluetoothGatt.GATT_SUCCESS) "enabled" else "FAILED"})")
+            // GATT allows only one outstanding operation. Mark the link ready
+            // for RX writes only after this descriptor write finishes, otherwise
+            // the first queued character write can be rejected.
+            if (pendingCccdAddresses.remove(address)) {
+                cancelTimeout(readinessTimeouts, address)
+                markServiceReady(address)
+            }
         }
 
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             super.onServicesDiscovered(gatt, status)
             val address = gatt.device.address
+            if (activeConnections[address] !== gatt) return
+            cancelTimeout(discoveryTimeouts, address)
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 val service = gatt.getService(BleConstants.TRAILMESH_SERVICE_UUID)
                 if (service != null) {
-                    servicesReady[address] = true
                     Log.d(TAG, "[GATT_CLI] Discovered TrailMesh service on $address (MTU=${mtuByAddress[address] ?: 23})")
-                    // Enable notifications on TX characteristic
+                    // Enable notifications on TX characteristic. RX writes stay
+                    // queued until the CCCD operation finishes.
                     val txChar = service.getCharacteristic(BleConstants.CHAR_TX_UUID)
-                    if (txChar != null) {
+                    val descriptor = txChar?.getDescriptor(BleConstants.CLIENT_CONFIG_DESCRIPTOR_UUID)
+                    if (txChar != null && descriptor != null) {
+                        pendingCccdAddresses.add(address)
                         gatt.setCharacteristicNotification(txChar, true)
-                        val descriptor = txChar.getDescriptor(BleConstants.CLIENT_CONFIG_DESCRIPTOR_UUID)
-                        if (descriptor != null) {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                gatt.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
-                            } else {
-                                @Suppress("DEPRECATION")
-                                descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                                @Suppress("DEPRECATION")
-                                gatt.writeDescriptor(descriptor)
-                            }
+                        val initiated: Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            gatt.writeDescriptor(
+                                descriptor,
+                                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                            ) == BluetoothStatusCodes.SUCCESS
+                        } else {
+                            @Suppress("DEPRECATION")
+                            descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                            @Suppress("DEPRECATION")
+                            gatt.writeDescriptor(descriptor)
                         }
+                        if (initiated) {
+                            // If the peer never answers the CCCD write, still
+                            // allow confirmed RX writes after a short grace.
+                            scheduleTimeout(readinessTimeouts, address, 4_000L) {
+                                if (pendingCccdAddresses.remove(address)) {
+                                    Log.w(TAG, "[GATT_CLI] CCCD write timed out on $address; enabling RX writes")
+                                    markServiceReady(address)
+                                }
+                            }
+                        } else {
+                            pendingCccdAddresses.remove(address)
+                            markServiceReady(address)
+                        }
+                    } else {
+                        markServiceReady(address)
                     }
-                    flushQueuedPackets(address)
                 } else {
                     Log.w(TAG, "[GATT_CLI] TrailMesh service not found on $address")
+                    failLink(address, "TrailMesh GATT service not found")
                 }
             } else {
                 Log.e(TAG, "[GATT_CLI] Service discovery failed on $address: $status")
+                failLink(address, "Service discovery failed ($status)")
             }
         }
 
@@ -154,6 +219,7 @@ class GattClientManager(
             val address = gatt.device.address
             val success = (status == BluetoothGatt.GATT_SUCCESS)
             Log.d(TAG, "[GATT_CLI] Characteristic write completed on $address: success=$success")
+            cancelTimeout(writeTimeouts, address)
             pendingWrites.remove(address)?.invoke(success)
             flushQueuedPackets(address)
         }
@@ -171,8 +237,12 @@ class GattClientManager(
             return false
         }
         val device = try { bluetoothAdapter?.getRemoteDevice(deviceAddress) } catch (e: Exception) { null } ?: return false
-        if (activeConnections.containsKey(deviceAddress) && servicesReady[deviceAddress] == true) {
-            Log.d(TAG, "[GATT_CLI] Already connected+ready to $deviceAddress")
+        if (activeConnections.containsKey(deviceAddress)) {
+            Log.d(
+                TAG,
+                "[GATT_CLI] Already connected to $deviceAddress " +
+                    "(serviceReady=${servicesReady[deviceAddress] == true})"
+            )
             return true
         }
         if (connectingAddresses.contains(deviceAddress)) {
@@ -190,6 +260,12 @@ class GattClientManager(
             if (gatt != null) {
                 // Published to activeConnections only on STATE_CONNECTED.
                 connectingGatts[deviceAddress] = gatt
+                scheduleTimeout(connectTimeouts, deviceAddress, CONNECT_TIMEOUT_MS) {
+                    if (connectingAddresses.contains(deviceAddress)) {
+                        Log.e(TAG, "[GATT_CLI] Connection timed out for $deviceAddress")
+                        failLink(deviceAddress, "GATT connection timed out")
+                    }
+                }
                 return true
             } else {
                 connectingAddresses.remove(deviceAddress)
@@ -213,8 +289,11 @@ class GattClientManager(
             val service = try { gatt?.getService(BleConstants.TRAILMESH_SERVICE_UUID) } catch (e: Exception) { null }
             val rxChar = try { service?.getCharacteristic(BleConstants.CHAR_RX_UUID) } catch (e: Exception) { null }
 
-            // If not connected, or services not ready, or a write is currently in-flight
-            if (gatt == null || rxChar == null || pendingWrites.containsKey(targetAddress)) {
+            // If not connected, or services/CCCD not ready, or a write is in-flight
+            if (gatt == null || rxChar == null ||
+                servicesReady[targetAddress] != true ||
+                pendingWrites.containsKey(targetAddress)
+            ) {
                 val ready = servicesReady[targetAddress] == true
                 Log.d(TAG, "[GATT_CLI] Queuing packet for $targetAddress (connected=${gatt != null}, svcReady=$ready, rxReady=${rxChar != null}, writePending=${pendingWrites.containsKey(targetAddress)}, queued=${queuedPackets[targetAddress]?.size ?: 0})")
                 val queue = queuedPackets.getOrPut(targetAddress) { mutableListOf() }
@@ -251,6 +330,14 @@ class GattClientManager(
             Log.d(TAG, "[GATT_CLI] Writing ${rawBytes.size}B type=${packet.header.type} id=${packet.header.messageId} to $targetAddress (MTU=$mtu)")
         }
         pendingWrites[targetAddress] = onComplete
+        scheduleTimeout(writeTimeouts, targetAddress, WRITE_TIMEOUT_MS) {
+            val pending = pendingWrites.remove(targetAddress)
+            if (pending != null) {
+                Log.e(TAG, "[GATT_CLI] Write timed out on $targetAddress (${rawBytes.size}B, MTU=$mtu)")
+                pending(false)
+                failLink(targetAddress, "GATT write timed out")
+            }
+        }
 
         try {
             val initiated = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -267,12 +354,14 @@ class GattClientManager(
 
             if (!initiated) {
                 Log.e(TAG, "[GATT_CLI] Failed to initiate writeCharacteristic to $targetAddress")
+                cancelTimeout(writeTimeouts, targetAddress)
                 pendingWrites.remove(targetAddress)
                 onComplete(false)
                 flushQueuedPackets(targetAddress)
             }
         } catch (e: Exception) {
             Log.e(TAG, "[GATT_CLI] Exception writing packet to $targetAddress: ${e.message}")
+            cancelTimeout(writeTimeouts, targetAddress)
             pendingWrites.remove(targetAddress)
             onComplete(false)
             flushQueuedPackets(targetAddress)
@@ -281,7 +370,9 @@ class GattClientManager(
 
     private fun flushQueuedPackets(targetAddress: String) {
         synchronized(queuedPackets) {
-            if (pendingWrites.containsKey(targetAddress)) {
+            if (servicesReady[targetAddress] != true ||
+                pendingWrites.containsKey(targetAddress)
+            ) {
                 return
             }
             val list = queuedPackets[targetAddress] ?: return
@@ -302,8 +393,76 @@ class GattClientManager(
         }
     }
 
+    private fun markServiceReady(deviceAddress: String) {
+        if (activeConnections[deviceAddress] == null) return
+        if (servicesReady[deviceAddress] == true) {
+            flushQueuedPackets(deviceAddress)
+            return
+        }
+        servicesReady[deviceAddress] = true
+        Log.d(TAG, "[GATT_CLI] Link ready for RX writes: $deviceAddress")
+        flushQueuedPackets(deviceAddress)
+    }
+
+    /** Tear down one link, fail every waiter exactly once, and notify listeners. */
+    @SuppressLint("MissingPermission")
+    private fun failLink(deviceAddress: String, reason: String) {
+        Log.w(TAG, "[GATT_CLI] Failing link to $deviceAddress: $reason")
+        cancelAllTimeouts(deviceAddress)
+        pendingCccdAddresses.remove(deviceAddress)
+        connectingAddresses.remove(deviceAddress)
+        connectingGatts.remove(deviceAddress)?.close()
+        servicesReady.remove(deviceAddress)
+        mtuByAddress.remove(deviceAddress)
+        try { pendingWrites.remove(deviceAddress)?.invoke(false) } catch (e: Exception) {}
+        synchronized(queuedPackets) {
+            queuedPackets.remove(deviceAddress)?.forEach { try { it.second(false) } catch (e: Exception) {} }
+        }
+        val gatt = activeConnections.remove(deviceAddress)
+        try {
+            if (gatt != null && PermissionUtils.hasAllRequiredPermissions(context)) {
+                gatt.disconnect()
+                gatt.close()
+            }
+        } catch (e: Exception) {
+            // Closing an already-dead GATT is expected.
+        }
+        onConnectionStateChanged(deviceAddress, false)
+    }
+
+    private fun scheduleTimeout(
+        timeouts: ConcurrentHashMap<String, Runnable>,
+        deviceAddress: String,
+        delayMs: Long,
+        action: () -> Unit
+    ) {
+        cancelTimeout(timeouts, deviceAddress)
+        val runnable = Runnable {
+            timeouts.remove(deviceAddress)
+            action()
+        }
+        timeouts[deviceAddress] = runnable
+        handler.postDelayed(runnable, delayMs)
+    }
+
+    private fun cancelTimeout(
+        timeouts: ConcurrentHashMap<String, Runnable>,
+        deviceAddress: String
+    ) {
+        timeouts.remove(deviceAddress)?.let { handler.removeCallbacks(it) }
+    }
+
+    private fun cancelAllTimeouts(deviceAddress: String) {
+        cancelTimeout(connectTimeouts, deviceAddress)
+        cancelTimeout(discoveryTimeouts, deviceAddress)
+        cancelTimeout(writeTimeouts, deviceAddress)
+        cancelTimeout(readinessTimeouts, deviceAddress)
+    }
+
     @SuppressLint("MissingPermission")
     fun disconnectPeer(deviceAddress: String) {
+        cancelAllTimeouts(deviceAddress)
+        pendingCccdAddresses.remove(deviceAddress)
         connectingAddresses.remove(deviceAddress)
         connectingGatts.remove(deviceAddress)?.close()
         servicesReady.remove(deviceAddress)
@@ -341,6 +500,12 @@ class GattClientManager(
 
     @SuppressLint("MissingPermission")
     fun disconnectAll() {
+        handler.removeCallbacksAndMessages(null)
+        connectTimeouts.clear()
+        discoveryTimeouts.clear()
+        writeTimeouts.clear()
+        readinessTimeouts.clear()
+        pendingCccdAddresses.clear()
         pendingWrites.values.forEach { try { it(false) } catch (e: Exception) {} }
         pendingWrites.clear()
         synchronized(queuedPackets) {

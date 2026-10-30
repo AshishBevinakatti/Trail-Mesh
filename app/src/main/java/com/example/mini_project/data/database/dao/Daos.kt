@@ -38,6 +38,12 @@ interface MessageDao {
     fun deleteMessage(messageId: String)
 }
 
+interface ConversationReadDao {
+    fun getLastReadAt(conversationId: String): Long?
+    fun getAllReads(): Map<String, Long>
+    fun markRead(conversationId: String, timestamp: Long)
+}
+
 interface RouteDao {
     fun insertOrUpdate(route: RouteEntity)
     fun getRoute(source: String, destination: String): RouteEntity?

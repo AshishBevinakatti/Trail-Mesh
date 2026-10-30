@@ -2,16 +2,19 @@ package com.example.mini_project.data.repository
 
 import com.example.mini_project.data.database.TrailMeshDatabase
 import com.example.mini_project.data.database.entity.AcknowledgementEntity
+import com.example.mini_project.data.database.entity.ImageTransferEntity
 import com.example.mini_project.data.database.entity.MessageEntity
 import com.example.mini_project.data.database.entity.PeerEntity
 import com.example.mini_project.data.database.entity.RouteEntity
 import com.example.mini_project.data.database.entity.TrekEntity
 import com.example.mini_project.domain.model.Acknowledgement
 import com.example.mini_project.domain.model.ConnectionState
+import com.example.mini_project.domain.model.ImageTransfer
 import com.example.mini_project.domain.model.Message
 import com.example.mini_project.domain.model.MessageStatus
 import com.example.mini_project.domain.model.Peer
 import com.example.mini_project.domain.model.Route
+import com.example.mini_project.domain.model.TransferStatus
 import com.example.mini_project.domain.model.Trek
 
 class TrekRepository(private val database: TrailMeshDatabase) {
@@ -125,6 +128,17 @@ open class MessageRepository(private val database: TrailMeshDatabase? = null) {
 }
 
 
+class ConversationReadRepository(private val database: TrailMeshDatabase) {
+    fun getAllReads(): Map<String, Long> = database.conversationReadDao.getAllReads()
+
+    fun getLastReadAt(conversationId: String): Long? =
+        database.conversationReadDao.getLastReadAt(conversationId)
+
+    fun markRead(conversationId: String, timestamp: Long = System.currentTimeMillis()) {
+        database.conversationReadDao.markRead(conversationId, timestamp)
+    }
+}
+
 open class RouteRepository(private val database: TrailMeshDatabase? = null) {
     open fun saveRoute(route: Route) {
         database?.routeDao?.insertOrUpdate(RouteEntity.fromDomain(route))
@@ -145,5 +159,52 @@ open class RouteRepository(private val database: TrailMeshDatabase? = null) {
     open fun invalidateRoutesThrough(nodeId: String) {
         database?.routeDao?.invalidateAllRoutesThroughNode(nodeId)
     }
+}
+
+class ImageTransferRepository(private val database: TrailMeshDatabase? = null) {
+    fun save(transfer: ImageTransfer) {
+        database?.imageTransferDao?.insertTransfer(
+            ImageTransferEntity(
+                transferId = transfer.transferId,
+                messageId = transfer.messageId,
+                senderId = transfer.senderId,
+                receiverId = transfer.receiverId,
+                trekId = transfer.trekId,
+                totalChunks = transfer.totalChunks,
+                // Outgoing transfers track confirmed writes in sentChunks; the
+                // entity only has one progress column, so persist the furthest
+                // point reached and restore it for both directions.
+                receivedChunks = maxOf(transfer.receivedChunks, transfer.sentChunks),
+                checksum = transfer.checksum,
+                status = transfer.status.name,
+                filePath = transfer.filePath,
+                mimeType = transfer.mimeType,
+                totalBytes = transfer.totalBytes,
+                createdAt = transfer.createdAt
+            )
+        )
+    }
+
+    fun get(transferId: String): ImageTransfer? =
+        database?.imageTransferDao?.getTransferById(transferId)?.toDomain()
+
+    fun getAll(): List<ImageTransfer> =
+        database?.imageTransferDao?.getAllTransfers()?.map { it.toDomain() } ?: emptyList()
+
+    private fun ImageTransferEntity.toDomain(): ImageTransfer = ImageTransfer(
+        transferId = transferId,
+        messageId = messageId,
+        senderId = senderId,
+        receiverId = receiverId,
+        trekId = trekId,
+        totalChunks = totalChunks,
+        receivedChunks = receivedChunks,
+        checksum = checksum,
+        status = try { TransferStatus.valueOf(status) } catch (e: Exception) { TransferStatus.INITIATED },
+        filePath = filePath,
+        mimeType = mimeType,
+        totalBytes = totalBytes,
+        createdAt = createdAt
+    )
 }
 

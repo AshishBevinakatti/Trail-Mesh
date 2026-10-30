@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.example.mini_project.data.database.dao.AcknowledgementDao
+import com.example.mini_project.data.database.dao.ConversationReadDao
 import com.example.mini_project.data.database.dao.ImageTransferDao
 import com.example.mini_project.data.database.dao.MessageDao
 import com.example.mini_project.data.database.dao.PeerDao
@@ -18,13 +19,14 @@ import com.example.mini_project.data.database.entity.MessageEntity
 import com.example.mini_project.data.database.entity.PeerEntity
 import com.example.mini_project.data.database.entity.RouteEntity
 import com.example.mini_project.data.database.entity.TrekEntity
+import java.util.Locale
 
 class TrailMeshDatabase private constructor(context: Context) :
     SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
 
     companion object {
         const val DATABASE_NAME = "trailmesh.db"
-        const val DATABASE_VERSION = 1
+        const val DATABASE_VERSION = 2
 
         @Volatile
         private var INSTANCE: TrailMeshDatabase? = null
@@ -171,17 +173,63 @@ class TrailMeshDatabase private constructor(context: Context) :
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX idx_acks_msg ON acknowledgements(messageId);")
+
+        createConversationReadsTable(db)
     }
 
+    /**
+     * Incremental upgrades only. Never drop user tables here: the old
+     * implementation recreated the whole database on every version bump,
+     * which erased chat history and saved peers.
+     */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS acknowledgements")
-        db.execSQL("DROP TABLE IF EXISTS image_chunks")
-        db.execSQL("DROP TABLE IF EXISTS image_transfers")
-        db.execSQL("DROP TABLE IF EXISTS routes")
-        db.execSQL("DROP TABLE IF EXISTS messages")
-        db.execSQL("DROP TABLE IF EXISTS peers")
-        db.execSQL("DROP TABLE IF EXISTS treks")
-        onCreate(db)
+        if (oldVersion < 2) {
+            createConversationReadsTable(db)
+            // Existing history predates read tracking. Mark it as already
+            // seen so the first launch after the upgrade does not show every
+            // old message as unread.
+            val now = System.currentTimeMillis()
+            db.execSQL(
+                """
+                INSERT OR IGNORE INTO conversation_reads (conversationId, lastReadAt)
+                SELECT UPPER(TRIM(
+                    CASE
+                        WHEN UPPER(TRIM(destinationId)) = 'BROADCAST' THEN 'BROADCAST'
+                        WHEN isOutgoing = 1 THEN destinationId
+                        ELSE senderId
+                    END
+                )), ?
+                FROM messages
+                WHERE type IN ('TEXT', 'SOS', 'IMAGE_START')
+                  AND TRIM(
+                    CASE
+                        WHEN UPPER(TRIM(destinationId)) = 'BROADCAST' THEN 'BROADCAST'
+                        WHEN isOutgoing = 1 THEN destinationId
+                        ELSE senderId
+                    END
+                  ) <> ''
+                GROUP BY UPPER(TRIM(
+                    CASE
+                        WHEN UPPER(TRIM(destinationId)) = 'BROADCAST' THEN 'BROADCAST'
+                        WHEN isOutgoing = 1 THEN destinationId
+                        ELSE senderId
+                    END
+                ))
+                """.trimIndent(),
+                arrayOf<Any>(now)
+            )
+        }
+    }
+
+    private fun createConversationReadsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS conversation_reads (
+                conversationId TEXT PRIMARY KEY,
+                lastReadAt INTEGER NOT NULL
+            );
+            """.trimIndent()
+        )
     }
 
     fun <T> withTransaction(block: (SQLiteDatabase) -> T): T {
@@ -337,11 +385,18 @@ class TrailMeshDatabase private constructor(context: Context) :
 
         override fun getMessagesForConversation(peerId: String, localNodeId: String): List<MessageEntity> {
             val list = mutableListOf<MessageEntity>()
+            // Direct conversations only: broadcast traffic belongs to its own
+            // thread and must not leak into every peer's history.
             val sql = """
-                SELECT * FROM messages 
-                WHERE (destinationId = ? AND senderId = ?) 
-                   OR (destinationId = ? AND senderId = ?) 
-                   OR (destinationId = 'BROADCAST')
+                SELECT * FROM messages
+                WHERE type IN ('TEXT', 'SOS', 'IMAGE_START')
+                  AND (
+                    (TRIM(destinationId) = TRIM(?) COLLATE NOCASE
+                        AND TRIM(senderId) = TRIM(?) COLLATE NOCASE)
+                    OR
+                    (TRIM(destinationId) = TRIM(?) COLLATE NOCASE
+                        AND TRIM(senderId) = TRIM(?) COLLATE NOCASE)
+                  )
                 ORDER BY createdAt ASC
             """.trimIndent()
             val cursor = readableDatabase.rawQuery(sql, arrayOf(peerId, localNodeId, localNodeId, peerId))
@@ -410,6 +465,57 @@ class TrailMeshDatabase private constructor(context: Context) :
             hopCount = c.getInt(c.getColumnIndexOrThrow("hopCount")),
             isOutgoing = c.getInt(c.getColumnIndexOrThrow("isOutgoing")) == 1
         )
+    }
+
+    val conversationReadDao: ConversationReadDao = object : ConversationReadDao {
+        override fun getLastReadAt(conversationId: String): Long? {
+            val key = normalizeConversationId(conversationId)
+            val cursor = readableDatabase.query(
+                "conversation_reads",
+                arrayOf("lastReadAt"),
+                "conversationId = ?",
+                arrayOf(key),
+                null,
+                null,
+                null
+            )
+            return cursor.use { if (it.moveToFirst()) it.getLong(0) else null }
+        }
+
+        override fun getAllReads(): Map<String, Long> {
+            val reads = LinkedHashMap<String, Long>()
+            val cursor = readableDatabase.query(
+                "conversation_reads",
+                arrayOf("conversationId", "lastReadAt"),
+                null,
+                null,
+                null,
+                null,
+                null
+            )
+            cursor.use {
+                while (it.moveToNext()) {
+                    reads[it.getString(0)] = it.getLong(1)
+                }
+            }
+            return reads
+        }
+
+        override fun markRead(conversationId: String, timestamp: Long) {
+            val values = ContentValues().apply {
+                put("conversationId", normalizeConversationId(conversationId))
+                put("lastReadAt", timestamp)
+            }
+            writableDatabase.insertWithOnConflict(
+                "conversation_reads",
+                null,
+                values,
+                SQLiteDatabase.CONFLICT_REPLACE
+            )
+        }
+
+        private fun normalizeConversationId(id: String): String =
+            id.trim().uppercase(Locale.ROOT)
     }
 
     val routeDao: RouteDao = object : RouteDao {

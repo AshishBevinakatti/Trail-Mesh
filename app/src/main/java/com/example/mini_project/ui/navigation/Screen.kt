@@ -26,6 +26,7 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector?
     object TrekDashboard : Screen("trek_dashboard", "Group", Icons.Default.Groups)
     object NearbyPeers : Screen("nearby_peers", "Hikers", Icons.Default.NearMe)
     object Topology : Screen("topology", "Map", Icons.Default.Hub)
+    object Chats : Screen("chats", "Chats", Icons.AutoMirrored.Filled.Chat)
     object Chat : Screen("chat/{peerId}", "Trail Chat", Icons.AutoMirrored.Filled.Chat) {
         fun createRoute(peerId: String) = "chat/$peerId"
     }
