@@ -496,6 +496,11 @@ The postponed version code is persisted across launches.
 - Cancel removes the DownloadManager entry and deletes the partial APK.
 - Network interruption, HTTP errors, redirect errors, and storage errors are
   mapped to user-facing retryable messages.
+- If `DownloadManager` reports an active download but makes no byte progress
+  for 15 seconds, TrailMesh cancels it and falls back to an in-app HTTPS
+  download. This covers OEM download managers that stay in `PENDING`/`PAUSED`
+  and devices that stall while roaming. The fallback resumes a `.part` file
+  with an HTTP `Range` request and reports progress directly.
 
 ### Verification and installation
 
@@ -566,6 +571,8 @@ Coverage relevant to OTA:
   metadata/checksum agreement, missing assets, malformed JSON/versions/tags,
   untrusted URLs, draft/prerelease rejection, rate limit, 404, 5xx, network
   failure, defaults.
+- `UpdateDownloaderTest` — stall/fallback boundary and the HTTPS host,
+  credential, port, and redirect restrictions used by the direct downloader.
 
 The repository tests use a fake `UpdateHttpFetcher`; no network is required.
 

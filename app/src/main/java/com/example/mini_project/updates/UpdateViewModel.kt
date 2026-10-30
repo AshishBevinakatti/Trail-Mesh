@@ -434,6 +434,13 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
             preferences.clearPendingDownload()
         }
 
+        // Resume an interrupted in-app download instead of putting the same
+        // bytes through DownloadManager again.
+        if (downloader.hasPartialDownload(update)) {
+            startDirectDownload(update, resume = true)
+            return
+        }
+
         when (val result = downloader.enqueue(update)) {
             is DownloadStartResult.Started -> {
                 preferences.savePendingDownload(
@@ -449,23 +456,39 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             is DownloadStartResult.Failure -> {
-                _state.value = UpdateUiState.Failed(
-                    update = update,
-                    message = result.message,
-                    canRetry = result.retryable
-                )
+                if (result.allowDirectFallback) {
+                    Log.w(TAG, "System downloader unavailable; using direct download")
+                    startDirectDownload(update, resume = false)
+                } else {
+                    _state.value = UpdateUiState.Failed(
+                        update = update,
+                        message = result.message,
+                        canRetry = result.retryable
+                    )
+                }
             }
         }
     }
 
     private fun monitorDownload(downloadId: Long, update: AppUpdate, apkFile: File) {
         downloadJob = viewModelScope.launch {
-            val result = downloader.monitor(downloadId, update) { progress ->
-                val current = _state.value
-                if (current is UpdateUiState.Downloading &&
-                    current.update.versionCode == update.versionCode
-                ) {
-                    _state.value = UpdateUiState.Downloading(update, progress)
+            var result = downloader.monitor(downloadId, update) { progress ->
+                publishProgress(update, progress)
+            }
+
+            if (result is DownloadResult.Stalled) {
+                // OEM download managers can sit at 0% forever. Remove the
+                // system row and stream the APK directly from GitHub instead.
+                Log.w(TAG, "DownloadManager made no progress; switching to direct download")
+                downloader.cancel(downloadId)
+                preferences.clearPendingDownload()
+                apkFile.delete()
+                _state.value = UpdateUiState.Downloading(
+                    update = update,
+                    progress = DownloadProgress(0L, update.apkSizeBytes)
+                )
+                result = downloader.downloadDirect(update) { progress ->
+                    publishProgress(update, progress)
                 }
             }
 
@@ -474,10 +497,13 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
             if (_state.value !is UpdateUiState.Downloading) return@launch
 
             when (result) {
-                DownloadResult.Completed -> verifyAndPrepareInstall(update, apkFile)
+                DownloadResult.Completed -> {
+                    val downloaded = downloader.apkFile(update) ?: apkFile
+                    verifyAndPrepareInstall(update, downloaded)
+                }
                 is DownloadResult.Failed -> {
                     preferences.clearPendingDownload()
-                    apkFile.delete()
+                    if (!result.retryable) downloader.deleteDownloadedFile(update)
                     _state.value = UpdateUiState.Failed(
                         update = update,
                         message = result.message,
@@ -489,7 +515,66 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                         _state.value = UpdateUiState.Available(update)
                     }
                 }
+                DownloadResult.Stalled -> Unit
             }
+        }
+    }
+
+    private fun startDirectDownload(update: AppUpdate, resume: Boolean) {
+        if (downloadJob?.isActive == true) return
+        if (!resume) downloader.deleteDownloadedFile(update)
+        preferences.clearPendingDownload()
+
+        _state.value = UpdateUiState.Downloading(
+            update = update,
+            progress = DownloadProgress(0L, update.apkSizeBytes)
+        )
+        downloadJob = viewModelScope.launch {
+            val result = downloader.downloadDirect(update) { progress ->
+                publishProgress(update, progress)
+            }
+            if (_state.value !is UpdateUiState.Downloading) return@launch
+
+            when (result) {
+                DownloadResult.Completed -> {
+                    val downloaded = downloader.apkFile(update)
+                    if (downloaded == null || !downloaded.isFile || downloaded.length() <= 0L) {
+                        _state.value = UpdateUiState.Failed(
+                            update = update,
+                            message = "The downloaded update file could not be located. Please try again.",
+                            canRetry = true
+                        )
+                    } else {
+                        verifyAndPrepareInstall(update, downloaded)
+                    }
+                }
+
+                is DownloadResult.Failed -> {
+                    if (!result.retryable) downloader.deleteDownloadedFile(update)
+                    _state.value = UpdateUiState.Failed(
+                        update = update,
+                        message = result.message,
+                        canRetry = result.retryable
+                    )
+                }
+
+                DownloadResult.Cancelled -> {
+                    if (_state.value is UpdateUiState.Downloading) {
+                        _state.value = UpdateUiState.Available(update)
+                    }
+                }
+
+                DownloadResult.Stalled -> Unit
+            }
+        }
+    }
+
+    private fun publishProgress(update: AppUpdate, progress: DownloadProgress) {
+        val current = _state.value
+        if (current is UpdateUiState.Downloading &&
+            current.update.versionCode == update.versionCode
+        ) {
+            _state.value = UpdateUiState.Downloading(update, progress)
         }
     }
 

@@ -384,7 +384,11 @@ private fun DownloadingContent(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
-            text = if (progress.totalBytes > 0L) "${progress.percent}%" else "Starting…",
+            text = when {
+                progress.totalBytes <= 0L -> "Starting…"
+                progress.bytesDownloaded <= 0L -> "Connecting…"
+                else -> "${progress.percent}%"
+            },
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             color = TrailMeshColors.NatureGreenPrimary
