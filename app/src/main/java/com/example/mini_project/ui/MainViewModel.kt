@@ -86,6 +86,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
@@ -265,6 +266,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val activeSosList: StateFlow<List<Message>> = _messages.combine(peers) { msgList, _ ->
         msgList.filter { it.isSos }
     }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    /**
+     * Monotonic timestamp captured when this app session started.
+     * `SystemClock.elapsedRealtime()` counts from device boot, so it must be
+     * subtracted from this baseline to report how long TrailMesh has been up.
+     */
+    private val sessionStartElapsedRealtime = android.os.SystemClock.elapsedRealtime()
+
+    /**
+     * App-session uptime in milliseconds, refreshed once per minute while the
+     * Profile screen is collecting it. Resets when the process is recreated.
+     */
+    val sessionUptimeMillis: StateFlow<Long> = flow {
+        while (true) {
+            emit(android.os.SystemClock.elapsedRealtime() - sessionStartElapsedRealtime)
+            delay(60_000L)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
 
     init {
         bleManager = BleManager(
