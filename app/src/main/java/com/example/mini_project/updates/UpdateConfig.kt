@@ -23,8 +23,8 @@ object UpdateConfig {
     /** Default APK asset name used when update.json omits apkFileName. */
     const val DEFAULT_APK_ASSET_NAME = "trailmesh.apk"
 
-    /** Automatic checks are limited to once every six hours. */
-    const val AUTO_CHECK_COOLDOWN_MS = 6L * 60L * 60L * 1000L
+    /** Automatic checks are limited to once every 5 minutes. */
+    const val AUTO_CHECK_COOLDOWN_MS = 5L * 60L * 1000L
 
     /** A forced-update dialog may be bypassed for emergency use for 15 minutes. */
     const val EMERGENCY_BYPASS_MS = 15L * 60L * 1000L

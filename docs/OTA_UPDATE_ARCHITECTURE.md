@@ -95,7 +95,7 @@ Test files:
 ```
 UpdateViewModel.onAppForeground()
     │
-    ├── Is last check < 6 hours ago?  →  skip (automatic cooldown)
+    ├── Is last check < 5 minutes ago?  →  skip (automatic cooldown)
     │
     └── checkForUpdates(manual = false)
             │
@@ -113,7 +113,7 @@ UpdateViewModel.onAppForeground()
             └── Available →  emit UpdateUiState.Available
 ```
 
-Automatic checks run at most once every **6 hours** (`AUTO_CHECK_COOLDOWN_MS`).
+Automatic checks run at most once every **5 minutes** (`AUTO_CHECK_COOLDOWN_MS`).
 Manual checks (Settings → App Updates → Check for Updates) bypass the cooldown.
 
 ---

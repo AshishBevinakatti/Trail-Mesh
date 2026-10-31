@@ -53,7 +53,7 @@ and signing certificate against the installed app
 Android package installer (explicit user confirmation)
 ```
 
-The automatic check is rate-limited to once every **6 hours**. A manual check
+The automatic check is rate-limited to once every **5 minutes**. A manual check
 from **Settings → App Updates** bypasses the cooldown. A version the user chose
 to postpone is remembered across launches, so it is not prompted again in a new
 session unless the user checks manually. Forced updates are exempt from the

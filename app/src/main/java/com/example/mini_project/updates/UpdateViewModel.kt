@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,6 +39,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     private var downloadJob: Job? = null
     private var installJob: Job? = null
     private var recoveryJob: Job? = null
+    private var periodicCheckJob: Job? = null
     private var latestUpdate: AppUpdate? = null
     private val promptedVersionCodes = mutableSetOf<Long>()
     private var emergencyBypassUntil = 0L
@@ -46,6 +48,17 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         recoveryJob = viewModelScope.launch {
             recoverPendingDownload()
             checkForUpdates(manual = false)
+        }
+        startPeriodicUpdateCheck()
+    }
+
+    private fun startPeriodicUpdateCheck() {
+        periodicCheckJob?.cancel()
+        periodicCheckJob = viewModelScope.launch {
+            while (isActive) {
+                delay(UpdateConfig.AUTO_CHECK_COOLDOWN_MS)
+                checkForUpdates(manual = false)
+            }
         }
     }
 
@@ -163,7 +176,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
             }
             if (preferences.getPendingDownload() != null) return
             val sinceLastAttempt = System.currentTimeMillis() - preferences.lastCheckAttemptMs
-            if (sinceLastAttempt < UpdateConfig.AUTO_CHECK_COOLDOWN_MS) return
+            if (sinceLastAttempt < UpdateConfig.AUTO_CHECK_COOLDOWN_MS - 500L) return
         }
 
         preferences.lastCheckAttemptMs = System.currentTimeMillis()
