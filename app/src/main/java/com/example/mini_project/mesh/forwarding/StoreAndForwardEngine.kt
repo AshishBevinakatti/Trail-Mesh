@@ -158,6 +158,11 @@ class StoreAndForwardEngine(
             if (route != null || directReachable) {
                 Log.d(TAG, "[STORE_FWD] Path available for ${message.destinationId} (direct=$directReachable, route=$route). Retrying transmission (Attempt ${message.retryCount + 1})...")
                 messageRepository.updateMessageStatus(message.messageId, MessageStatus.RETRYING, retryIncrement = true)
+                // Notify the UI so the status icon updates immediately.
+                // We can't use messageForwarder.updateStatus() here because it
+                // doesn't support retryIncrement; instead invoke the callback
+                // directly after the DB write above.
+                messageForwarder.onMessageStatusUpdated?.invoke(message.messageId, MessageStatus.RETRYING)
                 lastAttemptAt[message.messageId] = now
 
                 messageForwarder.sendOutgoingMessage(message) { newStatus ->

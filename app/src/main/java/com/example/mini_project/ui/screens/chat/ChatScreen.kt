@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Route
@@ -609,12 +610,23 @@ private fun ShowcaseMessageBubble(
                     if (isOutgoing) {
                         when (message.status) {
                             MessageStatus.DELIVERED -> {
-                                Icon(
-                                    imageVector = Icons.Default.DoneAll,
-                                    contentDescription = "Delivered",
-                                    tint = TrailMeshColors.NatureGreenPrimary,
-                                    modifier = Modifier.size(15.dp)
-                                )
+                                if (message.isBroadcast) {
+                                    // Broadcasts have no E2E ACK; show single
+                                    // check ("Sent") instead of false double-tick.
+                                    Icon(
+                                        imageVector = Icons.Default.Done,
+                                        contentDescription = "Sent",
+                                        tint = metaColor,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.DoneAll,
+                                        contentDescription = "Delivered",
+                                        tint = TrailMeshColors.NatureGreenPrimary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
                             }
                             MessageStatus.FORWARDED -> {
                                 Text("• Relayed", fontSize = 10.sp, color = metaColor)

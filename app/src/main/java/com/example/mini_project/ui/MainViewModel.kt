@@ -88,6 +88,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
@@ -350,7 +351,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         messageForwarder.onMessageStatusUpdated = { id, status ->
-            _messages.value = messageRepository.getAllMessages()
+            // Atomic in-memory update: patch only the affected message instead
+            // of reloading the entire table from SQLite. This eliminates races
+            // and binder-thread overhead on large chat histories.
+            _messages.update { list ->
+                list.map { msg ->
+                    if (msg.messageId == id) msg.copy(status = status) else msg
+                }
+            }
             if (status == MessageStatus.DELIVERED) {
                 markTransferDelivered(id)
             }
