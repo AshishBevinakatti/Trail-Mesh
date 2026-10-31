@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.mini_project.ui.MainViewModel
 import androidx.compose.foundation.Image
 import androidx.compose.ui.layout.ContentScale
@@ -63,6 +64,7 @@ fun ProfileScreen(
     val peers by viewModel.peers.collectAsState()
     val messages by viewModel.messages.collectAsState()
     val transfers by viewModel.transfers.collectAsState()
+    val uptimeMillis by viewModel.sessionUptimeMillis.collectAsStateWithLifecycle()
 
     var showEditDialog by remember { mutableStateOf(false) }
     var editNameInput by remember { mutableStateOf(localDisplayName) }
@@ -199,10 +201,7 @@ fun ProfileScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             val completedImagesCount = transfers.count { it.status == TransferStatus.COMPLETED }
-            val uptimeMillis = android.os.SystemClock.elapsedRealtime()
-            val uptimeHours = java.util.concurrent.TimeUnit.MILLISECONDS.toHours(uptimeMillis)
-            val uptimeMins = java.util.concurrent.TimeUnit.MILLISECONDS.toMinutes(uptimeMillis) % 60
-            val uptimeDisplay = if (uptimeHours > 0) "${uptimeHours}h ${uptimeMins}m" else "${uptimeMins}m"
+            val uptimeDisplay = formatUptime(uptimeMillis)
 
             // 2x2 Stats Grid (Screen 14 design)
             Column(
