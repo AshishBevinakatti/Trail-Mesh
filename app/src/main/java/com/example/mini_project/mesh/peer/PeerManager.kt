@@ -57,7 +57,11 @@ class PeerManager(
                 l.startsWith(p, ignoreCase = true)
     }
 
-    fun onBeaconReceived(beacon: DiscoveredBeacon, activeTrekId: String?) {
+    fun onBeaconReceived(
+        beacon: DiscoveredBeacon,
+        activeTrekId: String?,
+        now: Long = System.currentTimeMillis()
+    ) {
         val payload = beacon.payload
         val peerId = payload.nodeId.trim()
 
@@ -67,6 +71,12 @@ class PeerManager(
         }
 
         val existing = peerMap[peerId]
+        val wasStale = existing != null && (now - existing.lastSeen) > PEER_ALIVE_TIMEOUT_MS
+        // A peer heard again after a beacon gap must re-fire discovery so the
+        // topology edge removed by onPeerLost() is restored and queued traffic
+        // retries immediately instead of waiting for a prune/re-add cycle.
+        val addressChanged = existing != null &&
+            !existing.bluetoothAddress.equals(beacon.deviceAddress, ignoreCase = true)
         val smoothedRssi = if (existing != null && existing.rssi != 0) {
             (RSSI_SMOOTHING_FACTOR * beacon.rssi + (1 - RSSI_SMOOTHING_FACTOR) * existing.rssi).toInt()
         } else {
@@ -88,7 +98,7 @@ class PeerManager(
 
         val updatedPeer = existing?.copy(
             displayName = resolvedName,
-            lastSeen = System.currentTimeMillis(),
+            lastSeen = now,
             rssi = smoothedRssi,
             batteryLevel = payload.batteryLevel,
             bluetoothAddress = beacon.deviceAddress,
@@ -98,7 +108,7 @@ class PeerManager(
             displayName = resolvedName,
             trekId = if (isTrekMember) activeTrekId else null,
             connectionState = ConnectionState.DISCONNECTED,
-            lastSeen = System.currentTimeMillis(),
+            lastSeen = now,
             rssi = smoothedRssi,
             batteryLevel = payload.batteryLevel,
             bluetoothAddress = beacon.deviceAddress
@@ -108,8 +118,13 @@ class PeerManager(
         peerMap[peerId] = updatedPeer
         publishPeers()
 
-        if (isNew || nameChanged) {
-            Log.d(TAG, "[PEER] Peer ${if (isNew) "discovered" else "name updated"}: $peerId (${updatedPeer.displayName}) at ${smoothedRssi}dBm")
+        if (isNew || nameChanged || wasStale || addressChanged) {
+            Log.d(
+                TAG,
+                "[PEER] Peer ${if (isNew) "discovered" else "refreshed"}: " +
+                    "$peerId (${updatedPeer.displayName}) at ${smoothedRssi}dBm " +
+                    "(stale=$wasStale, addressChanged=$addressChanged)"
+            )
             onPeerDiscovered?.invoke(updatedPeer)
         }
     }

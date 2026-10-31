@@ -33,6 +33,8 @@ class GattClientManager(
         private const val DISCOVERY_TIMEOUT_MS = 15_000L
         private const val DISCOVERY_FALLBACK_MS = 1_500L
         private const val WRITE_TIMEOUT_MS = 10_000L
+        private const val CCCD_RETRY_DELAY_MS = 4_000L
+        private const val MAX_CCCD_RETRIES = 1
     }
 
     private val activeConnections = ConcurrentHashMap<String, BluetoothGatt>()
@@ -50,6 +52,7 @@ class GattClientManager(
     private val writeTimeouts = ConcurrentHashMap<String, Runnable>()
     private val readinessTimeouts = ConcurrentHashMap<String, Runnable>()
     private val pendingCccdAddresses = ConcurrentHashMap.newKeySet<String>()
+    private val cccdRetryAttempts = ConcurrentHashMap<String, Int>()
 
     private val gattCallback = object : BluetoothGattCallback() {
 
@@ -94,6 +97,7 @@ class GattClientManager(
                 Log.d(TAG, "[GATT_CLI] Disconnected from peripheral $address (status=$status)")
                 cancelAllTimeouts(address)
                 pendingCccdAddresses.remove(address)
+                cccdRetryAttempts.remove(address)
                 connectingAddresses.remove(address)
                 connectingGatts.remove(address)?.close()
                 servicesReady.remove(address)
@@ -130,7 +134,55 @@ class GattClientManager(
             // GATT allows only one outstanding operation. Mark the link ready
             // for RX writes only after this descriptor write finishes, otherwise
             // the first queued character write can be rejected.
-            if (pendingCccdAddresses.remove(address)) {
+            if (!pendingCccdAddresses.contains(address) || activeConnections[address] !== gatt) {
+                return
+            }
+
+            if (status == BluetoothGatt.GATT_SUCCESS) {
+                pendingCccdAddresses.remove(address)
+                cccdRetryAttempts.remove(address)
+                cancelTimeout(readinessTimeouts, address)
+                markServiceReady(address)
+                return
+            }
+
+            // Notification enable is best-effort but critical for ACK delivery:
+            // without TX notifications this side can send but never hear ACKs.
+            // A transient descriptor failure (busy stack, just-connected peer)
+            // is retried once before falling back to RX-only readiness.
+            val attempt = (cccdRetryAttempts[address] ?: 0) + 1
+            if (attempt <= MAX_CCCD_RETRIES) {
+                cccdRetryAttempts[address] = attempt
+                Log.w(TAG, "[GATT_CLI] CCCD write failed on $address, retry $attempt/$MAX_CCCD_RETRIES in ${CCCD_RETRY_DELAY_MS}ms")
+                handler.postDelayed({
+                    if (!pendingCccdAddresses.contains(address) || activeConnections[address] !== gatt) return@postDelayed
+                    val txChar = try {
+                        gatt.getService(BleConstants.TRAILMESH_SERVICE_UUID)
+                            ?.getCharacteristic(BleConstants.CHAR_TX_UUID)
+                    } catch (e: Exception) { null }
+                    val retryDescriptor = txChar?.getDescriptor(BleConstants.CLIENT_CONFIG_DESCRIPTOR_UUID)
+                    if (txChar == null || retryDescriptor == null) {
+                        Log.e(TAG, "[GATT_CLI] Cannot retry CCCD on $address: characteristic/descriptor missing")
+                        pendingCccdAddresses.remove(address)
+                        cccdRetryAttempts.remove(address)
+                        cancelTimeout(readinessTimeouts, address)
+                        markServiceReady(address)
+                        return@postDelayed
+                    }
+                    Log.d(TAG, "[GATT_CLI] Retrying CCCD enable on $address")
+                    val initiated = enableNotifications(gatt, txChar, retryDescriptor)
+                    if (!initiated) {
+                        Log.e(TAG, "[GATT_CLI] CCCD retry could not be initiated on $address")
+                        pendingCccdAddresses.remove(address)
+                        cccdRetryAttempts.remove(address)
+                        cancelTimeout(readinessTimeouts, address)
+                        markServiceReady(address)
+                    }
+                }, CCCD_RETRY_DELAY_MS)
+            } else {
+                Log.e(TAG, "[GATT_CLI] CCCD write failed on $address after $MAX_CCCD_RETRIES retries; RX-only mode")
+                pendingCccdAddresses.remove(address)
+                cccdRetryAttempts.remove(address)
                 cancelTimeout(readinessTimeouts, address)
                 markServiceReady(address)
             }
@@ -152,29 +204,25 @@ class GattClientManager(
                     val descriptor = txChar?.getDescriptor(BleConstants.CLIENT_CONFIG_DESCRIPTOR_UUID)
                     if (txChar != null && descriptor != null) {
                         pendingCccdAddresses.add(address)
-                        gatt.setCharacteristicNotification(txChar, true)
-                        val initiated: Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            gatt.writeDescriptor(
-                                descriptor,
-                                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                            ) == BluetoothStatusCodes.SUCCESS
-                        } else {
-                            @Suppress("DEPRECATION")
-                            descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                            @Suppress("DEPRECATION")
-                            gatt.writeDescriptor(descriptor)
-                        }
+                        cccdRetryAttempts[address] = 0
+                        val initiated = enableNotifications(gatt, txChar, descriptor)
                         if (initiated) {
-                            // If the peer never answers the CCCD write, still
-                            // allow confirmed RX writes after a short grace.
-                            scheduleTimeout(readinessTimeouts, address, 4_000L) {
+                            // If the peer never answers the CCCD write (or gaTT
+                            // queues the operation behind MTU exchange), still
+                            // allow confirmed RX writes after a bounded grace.
+                            // A retry may follow; markServiceReady is idempotent.
+                            val readinessDelay =
+                                CCCD_RETRY_DELAY_MS * (MAX_CCCD_RETRIES + 1) + 2_000L
+                            scheduleTimeout(readinessTimeouts, address, readinessDelay) {
                                 if (pendingCccdAddresses.remove(address)) {
                                     Log.w(TAG, "[GATT_CLI] CCCD write timed out on $address; enabling RX writes")
+                                    cccdRetryAttempts.remove(address)
                                     markServiceReady(address)
                                 }
                             }
                         } else {
                             pendingCccdAddresses.remove(address)
+                            cccdRetryAttempts.remove(address)
                             markServiceReady(address)
                         }
                     } else {
@@ -393,6 +441,32 @@ class GattClientManager(
         }
     }
 
+    @SuppressLint("MissingPermission")
+    private fun enableNotifications(
+        gatt: BluetoothGatt,
+        txChar: BluetoothGattCharacteristic,
+        descriptor: BluetoothGattDescriptor
+    ): Boolean = try {
+        val localEnabled = gatt.setCharacteristicNotification(txChar, true)
+        if (!localEnabled) {
+            Log.w(TAG, "[GATT_CLI] setCharacteristicNotification(false) on ${gatt.device.address}")
+            false
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            gatt.writeDescriptor(
+                descriptor,
+                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            ) == BluetoothStatusCodes.SUCCESS
+        } else {
+            @Suppress("DEPRECATION")
+            descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            @Suppress("DEPRECATION")
+            gatt.writeDescriptor(descriptor)
+        }
+    } catch (e: Exception) {
+        Log.e(TAG, "[GATT_CLI] CCCD enable exception on ${gatt.device.address}: ${e.message}")
+        false
+    }
+
     private fun markServiceReady(deviceAddress: String) {
         if (activeConnections[deviceAddress] == null) return
         if (servicesReady[deviceAddress] == true) {
@@ -410,6 +484,7 @@ class GattClientManager(
         Log.w(TAG, "[GATT_CLI] Failing link to $deviceAddress: $reason")
         cancelAllTimeouts(deviceAddress)
         pendingCccdAddresses.remove(deviceAddress)
+        cccdRetryAttempts.remove(deviceAddress)
         connectingAddresses.remove(deviceAddress)
         connectingGatts.remove(deviceAddress)?.close()
         servicesReady.remove(deviceAddress)
@@ -463,6 +538,7 @@ class GattClientManager(
     fun disconnectPeer(deviceAddress: String) {
         cancelAllTimeouts(deviceAddress)
         pendingCccdAddresses.remove(deviceAddress)
+        cccdRetryAttempts.remove(deviceAddress)
         connectingAddresses.remove(deviceAddress)
         connectingGatts.remove(deviceAddress)?.close()
         servicesReady.remove(deviceAddress)
@@ -506,6 +582,7 @@ class GattClientManager(
         writeTimeouts.clear()
         readinessTimeouts.clear()
         pendingCccdAddresses.clear()
+        cccdRetryAttempts.clear()
         pendingWrites.values.forEach { try { it(false) } catch (e: Exception) {} }
         pendingWrites.clear()
         synchronized(queuedPackets) {

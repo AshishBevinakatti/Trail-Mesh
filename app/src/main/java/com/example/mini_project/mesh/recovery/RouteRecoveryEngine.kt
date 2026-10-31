@@ -40,10 +40,14 @@ class RouteRecoveryEngine(
         // 2. Invalidate routes traversing the dead link
         routeRepository.invalidateRoutesThrough(peerId)
 
-        // 3. Retry everything pending: BFS now routes around the dead link
-        val pendingMessages = messageRepository.getQueuedMessages() +
-                messageRepository.getPendingRetryMessages()
+        // 3. Retry everything pending: BFS now routes around the dead link.
+        // Deduplicate because QUEUED messages are returned by both queries;
+        // sending the same message twice creates an ACK/duplicate storm.
+        val pendingMessages = (messageRepository.getQueuedMessages() +
+            messageRepository.getPendingRetryMessages())
+            .distinctBy { it.messageId }
         for (message in pendingMessages) {
+            if (message.status == MessageStatus.DELIVERED || message.status == MessageStatus.FAILED) continue
             val alternateRoute = BfsRouter.findShortestRoute(graph, localNodeId, message.destinationId)
             if (alternateRoute != null) {
                 Log.i(TAG, "[RECOVERY] Rerouting ${message.messageId} to ${message.destinationId}: ${alternateRoute.path.joinToString(" -> ")}")
@@ -72,10 +76,12 @@ class RouteRecoveryEngine(
         routeRepository.invalidateRoutesThrough(lostNodeId)
 
         // 3. Scan pending and queued messages that may have been relying on lost node
-        val pendingMessages = messageRepository.getQueuedMessages() +
-                messageRepository.getPendingRetryMessages()
+        val pendingMessages = (messageRepository.getQueuedMessages() +
+            messageRepository.getPendingRetryMessages())
+            .distinctBy { it.messageId }
 
         for (message in pendingMessages) {
+            if (message.status == MessageStatus.DELIVERED || message.status == MessageStatus.FAILED) continue
             val destination = message.destinationId
             if (destination == lostNodeId) {
                 Log.d(TAG, "[RECOVERY] Message ${message.messageId} destination is lost node. Leaving in QUEUED.")

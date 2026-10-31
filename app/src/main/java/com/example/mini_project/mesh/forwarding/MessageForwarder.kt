@@ -51,12 +51,68 @@ class MessageForwarder(
 
     private val directCooldownUntil = ConcurrentHashMap<String, Long>()
 
+    private data class ReverseHop(val address: String, val seenAt: Long)
+
+    /**
+     * Reverse path learned from data traffic: for a relayed message, the BLE
+     * address it arrived from is the link an End-to-End ACK must travel back
+     * through. Relying only on beacon/gossip topology failed whenever the graph
+     * had not yet learned the reverse route even though the data itself had
+     * just traversed it.
+     */
+    private val reverseHops = ConcurrentHashMap<String, ReverseHop>()
+
+    /** Upper bound so long-running relays cannot grow this cache forever. */
+    private val maxReverseHops = 2048
+    private val reverseHopTtlMs = 10 * 60 * 1000L
+
     private fun isDirectCoolingDown(peerKey: String): Boolean =
         (directCooldownUntil[peerKey.trim()] ?: 0L) > System.currentTimeMillis()
 
     private fun noteDirectFailure(peerKey: String) {
         directCooldownUntil[peerKey.trim()] = System.currentTimeMillis() + DIRECT_COOLDOWN_MS
         Log.d(TAG, "[FWD] Direct link to '$peerKey' cooling down for ${DIRECT_COOLDOWN_MS / 1000}s")
+    }
+
+    private fun clearDirectFailure(peerKey: String) {
+        directCooldownUntil.remove(peerKey.trim())
+    }
+
+    /**
+     * The address a unicast data packet just arrived from, keyed by message ID.
+     * E2E ACK relay prefers this concrete reverse link over BFS/topology state.
+     */
+    internal fun rememberReverseHop(messageId: String, address: String) {
+        val key = messageId.trim()
+        val hop = address.trim()
+        if (key.isEmpty() || hop.isEmpty()) return
+        val now = System.currentTimeMillis()
+        reverseHops[key] = ReverseHop(hop, now)
+        if (reverseHops.size >= maxReverseHops) pruneReverseHops(now)
+    }
+
+    /** @return the live reverse-link address for [messageId], or null if unknown/expired. */
+    internal fun reverseHopFor(messageId: String): String? {
+        val key = messageId.trim()
+        val hop = reverseHops[key] ?: return null
+        if (System.currentTimeMillis() - hop.seenAt > reverseHopTtlMs) {
+            reverseHops.remove(key, hop)
+            return null
+        }
+        return hop.address
+    }
+
+    private fun pruneReverseHops(now: Long) {
+        reverseHops.entries.forEach { (key, hop) ->
+            if (now - hop.seenAt > reverseHopTtlMs) reverseHops.remove(key, hop)
+        }
+        if (reverseHops.size >= maxReverseHops) {
+            val overflow = reverseHops.size - maxReverseHops + 1
+            reverseHops.entries
+                .sortedBy { it.value.seenAt }
+                .take(overflow)
+                .forEach { reverseHops.remove(it.key, it.value) }
+        }
     }
 
     /**
@@ -113,6 +169,17 @@ class MessageForwarder(
             return
         }
 
+        // A stale recovery/retry callback may still hold this message after a
+        // late E2E ACK arrived. Never re-send a message the peer already saved,
+        // and never replay a message whose retry budget is already exhausted.
+        // Manual resend goes through resetMessageForRetry() first (QUEUED).
+        val currentStatus = try { messageRepository.getMessage(message.messageId)?.status } catch (e: Exception) { null }
+        if (currentStatus == MessageStatus.DELIVERED || currentStatus == MessageStatus.FAILED) {
+            Log.d(TAG, "[FWD] ${message.messageId} is ${currentStatus}, skipping re-send")
+            onComplete(currentStatus)
+            return
+        }
+
         val messageIdUuid = try {
             UUID.fromString(message.messageId)
         } catch (e: Exception) {
@@ -161,55 +228,103 @@ class MessageForwarder(
 
         // Stale-beacon trap: a far peer heard via beacons looks "direct" but
         // GATT cannot reach it (beacon range > GATT range). If direct writes to
-        // this destination recently failed, skip straight to relay.
+        // this destination recently failed, prefer relay — unless a live GATT
+        // link exists right now (the cooldown is stale), or no relay exists at
+        // all (direct is then the only chance to make progress).
         val destKey = (directPeer?.peerId ?: destinationId).trim()
-        if (directAddress != null && !isDirectCoolingDown(destKey)) {
-            // Direct Link Available (or can connect on-demand via GATT)
-            val packet = MeshPacket.create(
-                type = message.type,
-                messageId = messageIdUuid,
-                sourceId = localNodeId,
-                destinationId = directPeer?.peerId ?: destinationId,
-                trekId = message.trekId,
-                ttl = message.ttl,
-                priority = message.priority,
-                payload = protectForSend(message, message.payload.toByteArray(StandardCharsets.UTF_8))
+        val linkReady = directAddress != null && (
+            bleManager?.isPeerReady(directAddress) == true ||
+                bleManager?.isPeerConnected(directAddress) == true
             )
+        val coolingDown = directAddress != null && !linkReady && isDirectCoolingDown(destKey)
 
-            updateStatus(message.messageId, MessageStatus.SENDING)
-            val packetSize = try { com.example.mini_project.ble.protocol.PacketSerializer.serialize(packet).size } catch (e: Exception) { -1 }
-            Log.d(TAG, "[FWD] Direct send ${message.messageId} -> $directAddress (${packet.payload.size}B payload, ${packetSize}B on wire, ttl=${packet.header.ttl})")
-            bleManager?.sendPacket(directAddress, packet) { success ->
-                // GATT write success only means the radio accepted the bytes.
-                // True DELIVERED comes later via E2E ACK from the destination.
-                // Keep SENDING so Store-and-Forward retries until ACK or timeout.
-                if (success) {
-                    updateStatus(message.messageId, MessageStatus.SENDING)
-                    Log.d(TAG, "[FWD] Direct GATT result ${message.messageId} -> $directAddress: gattOk=true (awaiting E2E ACK)")
-                    onComplete(MessageStatus.SENDING)
-                } else {
-                    // Direct failed: cool the edge down and relay around it.
-                    noteDirectFailure(destKey)
-                    Log.d(TAG, "[FWD] Direct GATT to $directAddress failed, falling back to relay")
-                    if (!sendViaRelay(message, messageIdUuid, excludeFirstHopTo = destKey, onComplete)) {
-                        updateStatus(message.messageId, MessageStatus.RETRYING)
-                        onComplete(MessageStatus.RETRYING)
-                    }
-                }
-            } ?: run {
-                updateStatus(message.messageId, MessageStatus.QUEUED)
-                onComplete(MessageStatus.QUEUED)
-            }
+        if (directAddress != null && !coolingDown) {
+            sendDirect(
+                message = message,
+                messageIdUuid = messageIdUuid,
+                directAddress = directAddress,
+                packetDestinationId = directPeer?.peerId ?: destinationId,
+                destKey = destKey,
+                allowRelayFallback = true,
+                onComplete = onComplete
+            )
         } else {
             // No known address, or direct is cooling down: relay (possibly
             // excluding the stale direct first hop).
             val exclude = if (directAddress != null) destKey else null
             if (!sendViaRelay(message, messageIdUuid, excludeFirstHopTo = exclude, onComplete)) {
-                // No Route Available -> Store and Forward
-                Log.d(TAG, "[FWD] No route to $destinationId. Queuing for store-and-forward.")
-                updateStatus(message.messageId, MessageStatus.QUEUED)
-                onComplete(MessageStatus.QUEUED)
+                if (directAddress != null) {
+                    // No relay path exists, so honoring the cooldown would just
+                    // strand the message. Retry direct as the last resort.
+                    Log.d(TAG, "[FWD] No relay for $destinationId; retrying direct despite cooldown")
+                    sendDirect(
+                        message = message,
+                        messageIdUuid = messageIdUuid,
+                        directAddress = directAddress,
+                        packetDestinationId = directPeer?.peerId ?: destinationId,
+                        destKey = destKey,
+                        allowRelayFallback = false,
+                        onComplete = onComplete
+                    )
+                } else {
+                    // No Route Available -> Store and Forward
+                    Log.d(TAG, "[FWD] No route to $destinationId. Queuing for store-and-forward.")
+                    updateStatus(message.messageId, MessageStatus.QUEUED)
+                    onComplete(MessageStatus.QUEUED)
+                }
             }
+        }
+    }
+
+    /**
+     * Direct GATT attempt. A successful write still means only "radio accepted
+     * the bytes"; DELIVERED is set later by the destination's E2E ACK.
+     */
+    private fun sendDirect(
+        message: Message,
+        messageIdUuid: UUID,
+        directAddress: String,
+        packetDestinationId: String,
+        destKey: String,
+        allowRelayFallback: Boolean,
+        onComplete: (MessageStatus) -> Unit
+    ) {
+        val packet = MeshPacket.create(
+            type = message.type,
+            messageId = messageIdUuid,
+            sourceId = localNodeId,
+            destinationId = packetDestinationId,
+            trekId = message.trekId,
+            ttl = message.ttl,
+            priority = message.priority,
+            payload = protectForSend(message, message.payload.toByteArray(StandardCharsets.UTF_8))
+        )
+
+        updateStatus(message.messageId, MessageStatus.SENDING)
+        val packetSize = try {
+            com.example.mini_project.ble.protocol.PacketSerializer.serialize(packet).size
+        } catch (e: Exception) { -1 }
+        Log.d(TAG, "[FWD] Direct send ${message.messageId} -> $directAddress (${packet.payload.size}B payload, ${packetSize}B on wire, ttl=${packet.header.ttl})")
+        bleManager?.sendPacket(directAddress, packet) { success ->
+            if (success) {
+                clearDirectFailure(destKey)
+                updateStatus(message.messageId, MessageStatus.SENDING)
+                Log.d(TAG, "[FWD] Direct GATT result ${message.messageId} -> $directAddress: gattOk=true (awaiting E2E ACK)")
+                onComplete(MessageStatus.SENDING)
+            } else {
+                // Direct failed: cool the edge down and relay around it.
+                noteDirectFailure(destKey)
+                Log.d(TAG, "[FWD] Direct GATT to $directAddress failed, falling back to relay")
+                if (!allowRelayFallback ||
+                    !sendViaRelay(message, messageIdUuid, excludeFirstHopTo = destKey, onComplete)
+                ) {
+                    updateStatus(message.messageId, MessageStatus.RETRYING)
+                    onComplete(MessageStatus.RETRYING)
+                }
+            }
+        } ?: run {
+            updateStatus(message.messageId, MessageStatus.QUEUED)
+            onComplete(MessageStatus.QUEUED)
         }
     }
 
@@ -253,6 +368,126 @@ class MessageForwarder(
         return true
     }
 
+    /**
+     * ACK routing is split by kind:
+     * - HOP_ACK is link-local; the relay sent it straight back to us.
+     * - E2E ACK is addressed to the original sender and must traverse every
+     *   relay on the reverse path. Consuming it at the first relay was the
+     *   reason multi-hop messages delivered but never showed double ticks.
+     */
+    private fun handleAckPacket(packet: MeshPacket, senderAddress: String): ForwardingResult {
+        val payloadStr = try {
+            String(packet.payload, StandardCharsets.UTF_8)
+        } catch (e: Exception) {
+            ""
+        }
+        val isHopAck = payloadStr.startsWith(ACK_HOP_PREFIX)
+        val originalId = when {
+            payloadStr.startsWith(ACK_E2E_PREFIX) -> payloadStr.removePrefix(ACK_E2E_PREFIX).trim()
+            payloadStr.startsWith(ACK_HOP_PREFIX) -> payloadStr.removePrefix(ACK_HOP_PREFIX).trim()
+            payloadStr == LEGACY_E2E_PAYLOAD -> packet.header.messageId.toString()
+            else -> packet.header.messageId.toString()
+        }
+        val destination = packet.header.destinationId.trim()
+
+        if (isHopAck) {
+            duplicateFilter.markSeen(packet.header.messageId)
+            applyAckStatus(originalId, MessageStatus.FORWARDED, senderAddress, isEndToEnd = false)
+            return ForwardingResult.DELIVERED_LOCALLY
+        }
+
+        if (isDestinationForMe(destination)) {
+            duplicateFilter.markSeen(packet.header.messageId)
+            applyAckStatus(originalId, MessageStatus.DELIVERED, senderAddress, isEndToEnd = true)
+            return ForwardingResult.DELIVERED_LOCALLY
+        }
+
+        // Not our ACK: relay it toward the original sender. Dropping it here
+        // used to leave every multi-hop sender stuck on FORWARDED forever.
+        if (packet.header.ttl <= 0) {
+            Log.w(TAG, "[FWD] E2E ACK ${packet.header.messageId} TTL exhausted before '$destination'")
+            return ForwardingResult.TTL_EXPIRED
+        }
+        val relayed = packet.withDecrementedTtl() ?: return ForwardingResult.TTL_EXPIRED
+
+        // Reverse path first (learned from the data packet's arrival link),
+        // then a direct address, then the BFS next hop. The reverse path is the
+        // only route guaranteed to have existed moments ago.
+        val learnedAddress = reverseHopFor(originalId)
+        val directAddress = peerManager.getPeer(destination)?.bluetoothAddress
+            ?: if (BluetoothAdapter.checkBluetoothAddress(destination)) destination else null
+        val route = BfsRouter.findShortestRoute(graph, localNodeId, destination)
+        val nextHopId = route?.nextHopAfter(localNodeId)
+        val relayAddress = nextHopId?.let { peerManager.getPeer(it)?.bluetoothAddress }
+        val targets = ackTargetOrder(learnedAddress, directAddress, relayAddress)
+        if (targets.isEmpty()) {
+            Log.w(
+                TAG,
+                "[FWD] No route for E2E ACK ${packet.header.messageId} -> '$destination', " +
+                    "dropping (sender retry will elicit another ACK)"
+            )
+            return ForwardingResult.QUEUED_FOR_ROUTE
+        }
+
+        val ble = bleManager
+        if (ble == null) {
+            Log.d(TAG, "[FWD] E2E ACK ${packet.header.messageId} -> '$destination' resolved to ${targets.first()} (no BLE in this context)")
+            return ForwardingResult.RELAYED
+        }
+
+        fun tryTarget(index: Int) {
+            if (index >= targets.size) {
+                Log.w(TAG, "[FWD] All ${targets.size} E2E ACK path(s) failed for ${packet.header.messageId} -> '$destination'")
+                return
+            }
+            val address = targets[index]
+            Log.d(
+                TAG,
+                "[FWD] Relaying E2E ACK ${packet.header.messageId} -> '$destination' via $address " +
+                    "(attempt ${index + 1}/${targets.size}, learned=$learnedAddress, bfs=${route?.path?.joinToString(" -> ")})"
+            )
+            ble.sendPacket(address, relayed) { ok ->
+                Log.d(TAG, "[FWD] E2E ACK relay ${packet.header.messageId} -> $address: gattOk=$ok")
+                if (!ok) tryTarget(index + 1)
+            }
+        }
+        tryTarget(0)
+        return ForwardingResult.RELAYED
+    }
+
+    private fun applyAckStatus(
+        originalId: String,
+        targetStatus: MessageStatus,
+        senderAddress: String,
+        isEndToEnd: Boolean
+    ) {
+        if (originalId.isBlank()) {
+            Log.w(TAG, "[FWD] ACK with blank original id from $senderAddress")
+            return
+        }
+        val original = try { messageRepository.getMessage(originalId) } catch (e: Exception) { null }
+        if (original == null) {
+            Log.d(TAG, "[FWD] ${ackLabel(isEndToEnd)} ACK for $originalId has no local message (relayed traffic)")
+            return
+        }
+        if (!original.isOutgoing) {
+            Log.d(TAG, "[FWD] Ignoring ${ackLabel(isEndToEnd)} ACK for incoming message $originalId")
+            return
+        }
+        if (!original.status.canTransitionTo(targetStatus)) {
+            Log.d(TAG, "[FWD] ACK for $originalId ignored: ${original.status} cannot become $targetStatus")
+            return
+        }
+        updateStatus(originalId, targetStatus)
+        Log.d(
+            TAG,
+            "[FWD] ${ackLabel(isEndToEnd)} ACK for $originalId from $senderAddress " +
+                "-> $targetStatus (was ${original.status})"
+        )
+    }
+
+    private fun ackLabel(isEndToEnd: Boolean): String = if (isEndToEnd) "E2E" else "HOP"
+
     fun processIncomingPacket(packet: MeshPacket, senderAddress: String): ForwardingResult {
         // 1. Integrity check
         if (!packet.isChecksumValid()) {
@@ -264,40 +499,16 @@ class MessageForwarder(
         // Old builds reused the data UUID for ACK, which the sender had already
         // marked seen at send time -> ACK was always dropped as DUPLICATE.
         // New ACKs use a fresh UUID with payload "E2E_DELIVERED:<originalUuid>".
+        // HOP_ACK is link-local by design; E2E ACK is addressed to the original
+        // sender and must be relayed like any other packet when it is not for us.
         if (packet.header.type == MessageType.ACK) {
-            duplicateFilter.markSeen(packet.header.messageId)
-            val payloadStr = try { String(packet.payload, StandardCharsets.UTF_8) } catch (e: Exception) { "" }
-            val originalId: String? = when {
-                payloadStr.startsWith(ACK_E2E_PREFIX) -> payloadStr.removePrefix(ACK_E2E_PREFIX).trim()
-                payloadStr.startsWith(ACK_HOP_PREFIX) -> payloadStr.removePrefix(ACK_HOP_PREFIX).trim()
-                payloadStr == LEGACY_E2E_PAYLOAD -> packet.header.messageId.toString()
-                else -> packet.header.messageId.toString()
-            }
-            val isE2E = payloadStr.startsWith(ACK_E2E_PREFIX) || payloadStr == LEGACY_E2E_PAYLOAD
-            val targetStatus = if (isE2E) MessageStatus.DELIVERED else MessageStatus.FORWARDED
-            if (originalId != null && originalId.isNotBlank()) {
-                // Only transition forward: never downgrade DELIVERED back to FORWARDED
-                val current = try { messageRepository.getMessage(originalId)?.status } catch (e: Exception) { null }
-                if (current != MessageStatus.DELIVERED) {
-                    updateStatus(originalId, targetStatus)
-                }
-                Log.d(TAG, "[FWD] ACK ${if (isE2E) "E2E" else "HOP"} for $originalId from $senderAddress -> $targetStatus (was $current)")
-            } else {
-                Log.w(TAG, "[FWD] ACK with unparsable payload from $senderAddress: '$payloadStr'")
-            }
-            return ForwardingResult.DELIVERED_LOCALLY
+            return handleAckPacket(packet, senderAddress)
         }
 
         val destination = packet.header.destinationId.trim()
         val sourceNorm = packet.header.sourceId.trim()
         val localTrimmed = localNodeId.trim()
-        val destNorm = destination.uppercase()
-        val localNorm = localTrimmed.uppercase()
-        val isForMe = destNorm == localNorm ||
-                destination.equals(localTrimmed, ignoreCase = true) ||
-                destNorm.startsWith(localNorm) ||
-                localNorm.startsWith(destNorm) ||
-                destination == Message.BROADCAST_DESTINATION
+        val isForMe = isDestinationForMe(destination)
 
         // 3. Loop prevention & duplicate filter (data packets only).
         // Idempotent receipts: a duplicate of a message we already delivered means
@@ -313,7 +524,12 @@ class MessageForwarder(
                 } catch (e: Exception) { null }
                 if (alreadySaved != null) {
                     Log.d(TAG, "[FWD] Re-ACKing duplicate ${packet.header.messageId} to '$sourceNorm' (orig ACK lost)")
-                    sendDeliveryAck(packet.header.sourceId, packet.header.messageId, packet.header.trekId)
+                    sendDeliveryAck(
+                        packet.header.sourceId,
+                        packet.header.messageId,
+                        packet.header.trekId,
+                        replyToAddress = senderAddress
+                    )
                 }
             } else {
                 Log.d(TAG, "[FWD] Duplicate packet suppressed: ${packet.header.messageId} type=${packet.header.type}")
@@ -366,7 +582,12 @@ class MessageForwarder(
                 packet.header.type != MessageType.PEER_INFO &&
                 !isImagePacket(packet.header.type)
             ) {
-                sendDeliveryAck(packet.header.sourceId, packet.header.messageId, packet.header.trekId)
+                sendDeliveryAck(
+                    packet.header.sourceId,
+                    packet.header.messageId,
+                    packet.header.trekId,
+                    replyToAddress = senderAddress
+                )
             }
 
             // If broadcast packet, flood to other connected neighbors if TTL permits
@@ -386,6 +607,10 @@ class MessageForwarder(
             return ForwardingResult.DELIVERED_LOCALLY
         } else {
             // Relay to next hop
+            // Remember which concrete link this data arrived on so the eventual
+            // E2E ACK can be returned the same way even if topology bookkeeping
+            // (beacons/gossip) has not caught up yet.
+            rememberReverseHop(packet.header.messageId.toString(), senderAddress)
             val relayedPacket = packet.withDecrementedTtl()
             if (relayedPacket == null) {
                 Log.w(TAG, "[FWD] Dropped packet ${packet.header.messageId}: TTL expired upon decrement")
@@ -425,7 +650,15 @@ class MessageForwarder(
         sendDeliveryAck(destinationId, transferId, trekId)
     }
 
-    private fun sendDeliveryAck(destinationId: String, messageId: UUID, trekId: String) {
+    private fun sendDeliveryAck(
+        destinationId: String,
+        messageId: UUID,
+        trekId: String,
+        replyToAddress: String? = null
+    ) {
+        val destination = destinationId.trim()
+        if (destination.isBlank() || destination == Message.BROADCAST_DESTINATION) return
+
         // Fresh UUID so the sender's duplicate filter (which already contains the
         // data UUID marked at send time) does not drop this ACK as DUPLICATE.
         // Original data UUID is carried inside the payload.
@@ -434,41 +667,53 @@ class MessageForwarder(
             type = MessageType.ACK,
             messageId = UUID.randomUUID(),
             sourceId = localNodeId,
-            destinationId = destinationId,
+            destinationId = destination,
             trekId = trekId,
             priority = PacketPriority.MEDIUM,
             payload = ackPayload
         )
 
-        val directPeer = peerManager.getPeer(destinationId)
+        val directPeer = peerManager.getPeer(destination)
         val directAddress = directPeer?.bluetoothAddress
-            ?: if (BluetoothAdapter.checkBluetoothAddress(destinationId)) destinationId else null
+            ?: if (BluetoothAdapter.checkBluetoothAddress(destination)) destination else null
+        val route = BfsRouter.findShortestRoute(graph, localNodeId, destination)
+        val relayAddress = route?.nextHopAfter(localNodeId)?.let { peerManager.getPeer(it)?.bluetoothAddress }
 
-        // Second attempt via the alternate GATT path: BleManager prefers client
-        // write, so if direct fails, retry explicitly through the server-notify
-        // path when the peer is also connected there (covers link flaps where
-        // one direction of the link is stale).
-        fun sendViaRelayFallback() {
-            val route = BfsRouter.findShortestRoute(graph, localNodeId, destinationId)
-            val nextHop = route?.nextHopAfter(localNodeId)?.let { peerManager.getPeer(it) }
-            val nextHopAddress = nextHop?.bluetoothAddress
-            if (nextHopAddress != null && nextHopAddress != directAddress) {
-                bleManager?.sendPacket(nextHopAddress, ackPacket) { ok ->
-                    Log.d(TAG, "[FWD] E2E ACK retry $messageId -> $destinationId via $nextHopAddress: gattOk=$ok")
-                }
-            } else if (nextHopAddress == null) {
-                Log.w(TAG, "[FWD] No path for E2E ACK $messageId -> $destinationId, dropping ACK")
+        // Prefer the exact link the data arrived on: that is the reverse path
+        // back to the sender and does not depend on peer/topology bookkeeping
+        // having caught up yet. Then try a known direct address, then BFS.
+        val targets = ackTargetOrder(
+            replyToAddress = replyToAddress,
+            directAddress = directAddress,
+            relayAddress = relayAddress
+        )
+        if (targets.isEmpty()) {
+            Log.w(TAG, "[FWD] No path for E2E ACK $messageId -> $destination, dropping ACK")
+            return
+        }
+
+        val ble = bleManager
+        if (ble == null) {
+            Log.d(TAG, "[FWD] E2E ACK $messageId -> $destination resolved to ${targets.first()} (no BLE in this context)")
+            return
+        }
+
+        fun tryTarget(index: Int) {
+            if (index >= targets.size) {
+                Log.w(TAG, "[FWD] All ${targets.size} ACK path(s) failed for $messageId -> $destination")
+                return
+            }
+            val address = targets[index]
+            ble.sendPacket(address, ackPacket) { ok ->
+                Log.d(
+                    TAG,
+                    "[FWD] E2E ACK $messageId -> $destination via $address " +
+                        "(attempt ${index + 1}/${targets.size}): gattOk=$ok"
+                )
+                if (!ok) tryTarget(index + 1)
             }
         }
-
-        if (directAddress != null) {
-            bleManager?.sendPacket(directAddress, ackPacket) { ok ->
-                Log.d(TAG, "[FWD] E2E ACK $messageId -> $destinationId via direct $directAddress: gattOk=$ok")
-                if (!ok) sendViaRelayFallback()
-            } ?: sendViaRelayFallback()
-        } else {
-            sendViaRelayFallback()
-        }
+        tryTarget(0)
     }
 
     private fun sendHopAckToPreviousHop(previousHopAddress: String, messageId: UUID, trekId: String) {
@@ -499,8 +744,40 @@ class MessageForwarder(
         }
     }
 
-    private fun updateStatus(messageId: String, status: MessageStatus) {
+    internal fun updateStatus(messageId: String, status: MessageStatus) {
+        val current = try { messageRepository.getMessage(messageId)?.status } catch (e: Exception) { null }
+        if (current != null && !current.canTransitionTo(status)) {
+            Log.d(TAG, "[FWD] Status update $messageId ${current} -> $status blocked (terminal state)")
+            return
+        }
         messageRepository.updateMessageStatus(messageId, status)
         onMessageStatusUpdated?.invoke(messageId, status)
     }
+
+    private fun isDestinationForMe(destinationId: String): Boolean {
+        val destination = destinationId.trim()
+        if (destination == Message.BROADCAST_DESTINATION) return true
+        val local = localNodeId.trim()
+        if (destination.isBlank() || local.isBlank()) return false
+        val destNorm = destination.uppercase()
+        val localNorm = local.uppercase()
+        return destNorm == localNorm ||
+            destination.equals(local, ignoreCase = true) ||
+            destNorm.startsWith(localNorm) ||
+            localNorm.startsWith(destNorm)
+    }
 }
+
+/**
+ * Ordered ACK next hops. The reverse link a packet just arrived on is tried
+ * first because it is the only path guaranteed to exist at that instant; the
+ * peer-book address and BFS relay are fallbacks.
+ */
+internal fun ackTargetOrder(
+    replyToAddress: String?,
+    directAddress: String?,
+    relayAddress: String?
+): List<String> = listOfNotNull(replyToAddress, directAddress, relayAddress)
+    .map { it.trim() }
+    .filter { it.isNotEmpty() }
+    .distinct()

@@ -42,7 +42,20 @@ enum class MessageStatus {
     FORWARDED,    // Hop-ACK received from next relay
     DELIVERED,    // End-to-End ACK received from final destination
     FAILED,       // Transmission failed / retries exhausted
-    RETRYING      // Backoff active, awaiting next retry window
+    RETRYING;     // Backoff active, awaiting next retry window
+
+    /**
+     * Terminal states are final: a late GATT/retry callback must never flip a
+     * delivered message back to an in-flight state. A delayed E2E ACK is the
+     * one exception — it may still rescue a FAILED message.
+     */
+    fun canTransitionTo(next: MessageStatus): Boolean = when {
+        this == next -> true
+        next == DELIVERED -> true
+        this == DELIVERED -> false
+        this == FAILED -> false
+        else -> true
+    }
 }
 
 enum class TransferStatus {

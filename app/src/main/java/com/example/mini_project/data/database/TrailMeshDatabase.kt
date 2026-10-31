@@ -416,10 +416,13 @@ class TrailMeshDatabase private constructor(context: Context) :
             // QUEUED/RETRYING: no route or GATT failed. SENDING/FORWARDED: radio
             // accepted but no E2E ACK yet -> retry after timeout (filtered by age
             // in StoreAndForwardEngine to avoid instant duplicate storms).
+            // Include retryCount == maxRetries so the engine can observe the
+            // exhausted budget and mark the message FAILED; with "<" that branch
+            // was unreachable and messages stayed RETRYING forever.
             val cursor = readableDatabase.query(
                 "messages",
                 null,
-                "(status = 'QUEUED' OR status = 'RETRYING' OR status = 'SENDING' OR status = 'FORWARDED') AND retryCount < ?",
+                "(status = 'QUEUED' OR status = 'RETRYING' OR status = 'SENDING' OR status = 'FORWARDED') AND retryCount <= ?",
                 arrayOf(maxRetries.toString()),
                 null,
                 null,
@@ -430,12 +433,19 @@ class TrailMeshDatabase private constructor(context: Context) :
         }
 
         override fun updateMessageStatus(messageId: String, status: String, retryIncrement: Boolean) {
+            // DELIVERED is terminal. FAILED is terminal except for a late E2E
+            // ACK that proves the peer actually saved the message. Enforcing
+            // this in SQL closes the race where a slow GATT/relay callback
+            // overwrote DELIVERED with SENDING/RETRYING minutes later.
+            val guard = "WHERE messageId = ? AND (" +
+                "status NOT IN ('DELIVERED','FAILED') OR ? = 'DELIVERED' OR " +
+                "(status = 'FAILED' AND ? = 'FAILED'))"
             val sql = if (retryIncrement) {
-                "UPDATE messages SET status = ?, retryCount = retryCount + 1 WHERE messageId = ?"
+                "UPDATE messages SET status = ?, retryCount = retryCount + 1 $guard"
             } else {
-                "UPDATE messages SET status = ? WHERE messageId = ?"
+                "UPDATE messages SET status = ? $guard"
             }
-            writableDatabase.execSQL(sql, arrayOf(status, messageId))
+            writableDatabase.execSQL(sql, arrayOf(status, messageId, status, status))
         }
 
         override fun resetMessageForRetry(messageId: String) {

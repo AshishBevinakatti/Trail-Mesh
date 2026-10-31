@@ -8,7 +8,7 @@ This document defines the testing strategy, automated test suites, and live mult
 
 ### 1.1 Unit Tests (Local JVM)
 Run with `./gradlew testDebugUnitTest`.
-All 61 unit tests execute in ~3-5 seconds without emulator or device hardware:
+All 148 unit tests execute in a few seconds without emulator or device hardware:
 * **`DomainModelUnitTest`** (4 tests): Entity constructors, direct route factory, status enums, proximity thresholds.
 * **`BleBeaconUnitTest`** (6 tests): 13-byte compact binary beacon serialization, bitmask flags, SHA-256 trek ID hashing.
 * **`PeerManagerUnitTest`** (4 tests): Live peer discovery registry, EWMA RSSI smoothing, heartbeat timeouts (30s active, 45s disconnect, 120s purge).
@@ -16,6 +16,7 @@ All 61 unit tests execute in ~3-5 seconds without emulator or device hardware:
 * **`DatabaseEntityUnitTest`** (5 tests): SQLite entity mapping, domain model conversions, foreign key representations.
 * **`BfsRoutingUnitTest`** (5 tests): Graph adjacency list, single-hop direct path, multi-hop shortest BFS path, cycle detection, unreachable target handling.
 * **`MessageForwarderUnitTest`** (5 tests): TTL decrement, loop drop, next-hop relaying, Hop-ACK generation (`FORWARDED`), End-to-End ACK (`DELIVERED`).
+* **`ChatDeliveryReliabilityTest`** (12 tests): multi-hop ACK relay, reverse-path ACK routing, terminal status transitions, retry-window/exhaustion behavior, peer rediscovery after beacon gaps.
 * **`RouteRecoveryUnitTest`** (3 tests): Edge eviction on dead relay node loss, database route invalidation, dynamic BFS rerouting of queued traffic.
 * **`PrioritySchedulerUnitTest`** (5 tests): Strict priority queuing (HIGH > MEDIUM > LOW), FIFO ordering within tier, deficit round-robin starvation avoidance, cancellation filter.
 * **`SosManagerUnitTest`** (3 tests): High-priority emergency broadcast triggering, 20-second repeat pulses, cancel/resolution sync, peer alert notifications.

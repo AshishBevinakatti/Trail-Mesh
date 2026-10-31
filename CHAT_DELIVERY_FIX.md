@@ -129,3 +129,102 @@ Fix:
 - `SOS_DELIVERY_FIX.md`: SOS sender now sees pulse fan-out
   (`lastBroadcastReach`, "reached N hikers"), since broadcast has no ACKs
   by design.
+
+## Follow-up: Multi-Hop ACKs, Terminal Status, and Retry Storms (2026-10-31)
+
+Symptom: messages were sometimes sent quickly and sometimes late; messages
+that visibly arrived on the other phone often stayed on hourglass/`Relayed`
+instead of flipping to DELIVERED. The problem was worst after a link flap or
+when the sender and destination were more than one hop apart.
+
+Root causes:
+
+1. **ACKs were consumed before the destination check**
+   (`MessageForwarder.processIncomingPacket`). Every `ACK` returned early, so
+   an End-to-End ACK addressed to the original sender was swallowed by the
+   first relay. Multi-hop messages could be delivered and saved while the
+   sender never saw a delivery confirmation.
+2. **ACK return path ignored the actual reverse link.** The receiver resolved
+   the sender only through `PeerManager`/BFS. If topology bookkeeping had not
+   caught up, the ACK was dropped even though data had just arrived over a
+   known GATT link.
+3. **Status writes could move backwards.** A slow GATT/relay callback or retry
+   pass could overwrite `DELIVERED` with `SENDING`, `FORWARDED`, `RETRYING`
+   or `FAILED` minutes later.
+4. **Retry exhaustion was unreachable.** `getPendingRetryMessages()` used
+   `retryCount < MAX_RETRIES`, so the “mark FAILED” branch never saw an
+   exhausted message; stuck rows stayed `RETRYING` forever.
+5. **Retry timing was wrong and racy.** The ACK wait was measured from
+   `createdAt`, causing a resend every tick once a message was old.
+   `processPendingRetries()` could run concurrently from several callbacks,
+   and a new GATT connection did not trigger a retry until the next 15s tick.
+6. **Direct-send cooldown was sticky.** One transient direct-write failure
+   blocked direct sends for 60s even after the peer was reachable again, and
+   the cooldown was still applied when a live GATT link existed.
+7. **Topology edges were not restored after a short beacon gap.** Peer
+   discovery only fired for new peers or name changes, so a peer that went
+   briefly stale kept a missing edge and later traffic was queued.
+8. **CCCD enable failures were final.** If the notification descriptor write
+   failed once (busy stack / just-connected peer), the link never received
+   ACKs or incoming packets and silently stayed RX-only.
+
+Fixes:
+
+- `mesh/forwarding/MessageForwarder.kt`
+  - `HOP_ACK` remains link-local; a `E2E_DELIVERED` ACK is consumed only when
+    its destination is this node, otherwise it is relayed toward the sender
+    with a decremented TTL.
+  - ACK relay now prefers the concrete reverse link the data arrived on
+    (bounded, 10-minute reverse-hop cache), then a known direct address, then
+    the BFS next hop, trying each target in order.
+  - `sendDeliveryAck()` takes the data packet's `senderAddress` and tries it
+    first, independent of peer/topology state.
+  - ACK status updates apply only to known outgoing messages; terminal status
+    transitions are enforced in `updateStatus()`.
+  - Direct sends bypass and clear stale cooldowns when a live GATT link
+    exists; if there is no relay path, direct is retried as the last resort.
+  - A stale retry/recovery callback can no longer re-send a `DELIVERED` or
+    exhausted `FAILED` message.
+- `domain/model/Enums.kt`
+  - `MessageStatus.canTransitionTo()`: `DELIVERED` is terminal; `FAILED` is
+    terminal except for a late E2E ACK that proves delivery.
+- `data/database/TrailMeshDatabase.kt`
+  - Retry query includes `retryCount == MAX_RETRIES` so exhaustion is
+    observable.
+  - `updateMessageStatus()` SQL guard blocks terminal-state regressions while
+    still allowing `FAILED -> DELIVERED`.
+- `mesh/forwarding/StoreAndForwardEngine.kt`
+  - 5s scan interval, 20s ACK wait, single-flight retry pass, and a throttled
+    `triggerImmediateCheck()` for connection/discovery/route events.
+  - ACK wait starts when the engine first observes `SENDING/FORWARDED`, or
+    from the engine's own last attempt; `createdAt` is no longer used.
+  - Re-reads each row before acting, skips terminal messages, and marks
+    exhausted messages `FAILED` through the forwarder so the UI refreshes.
+- `mesh/peer/PeerManager.kt`
+  - Re-fires `onPeerDiscovered` when a peer returns after the alive timeout or
+    changes BLE address, restoring the topology edge and retrying queued
+    traffic.
+- `ui/MainViewModel.kt`
+  - Restores `CONNECTED` from a live GATT link when a beacon returns.
+  - Connection events trigger an immediate store-and-forward pass; peer
+    rediscovery uses the same throttled trigger.
+  - ACK UI refresh only for ACKs that actually changed local status.
+- `mesh/recovery/RouteRecoveryEngine.kt`
+  - Deduplicates queued/pending rows and never resends terminal messages.
+- `ble/gatt/GattClientManager.kt`
+  - Retries a failed CCCD/notification enable once after 4s and then falls
+    back to RX-only readiness instead of leaving the link stuck.
+
+## Verification (2026-10-31)
+
+- `./gradlew :app:testDebugUnitTest` — 148 tests, 0 failures, including new
+  `ChatDeliveryReliabilityTest` cases for ACK relay, reverse-path relay,
+  terminal transitions, retry windows/exhaustion, and peer rediscovery.
+- `./gradlew :app:assembleDebug` and `:app:assembleRelease` — both APKs build
+  successfully.
+- `./gradlew :app:lintDebug` — no blocking findings.
+- Released as **1.2.2** (`versionCode 5`), signed with the same certificate as
+  the previous release so in-place OTA updates remain valid.
+- Field validation still recommended for multi-hop (A → B → C) with a link
+  flap: expect `SENDING -> FORWARDED -> DELIVERED` and log lines prefixed
+  `[FWD]`, `[GATT_CLI]`, `[STORE_FWD]`.

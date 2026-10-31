@@ -199,6 +199,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             context = application,
             onBeaconDiscovered = { beacon ->
                 peerManager.onBeaconReceived(beacon, userPreferences.getActiveTrekId())
+                // A short beacon gap prunes the peer to DISCONNECTED even when
+                // its GATT link is still alive. When the beacon returns, restore
+                // the live state so the chat header and routing agree again.
+                val peer = peerManager.getPeer(beacon.payload.nodeId)
+                if (peer != null && ::bleManager.isInitialized &&
+                    bleManager.isPeerConnected(beacon.deviceAddress) &&
+                    peer.connectionState != ConnectionState.CONNECTED
+                ) {
+                    peerManager.updatePeerConnectionState(peer.peerId, ConnectionState.CONNECTED)
+                }
             },
             onPacketReceived = { packet, device ->
                 handleIncomingMeshPacket(packet, device.address)
@@ -212,6 +222,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 _activeConnectionsCount.value = peerManager.getConnectedPeers().size
+                // A fresh GATT link is exactly when queued text should leave;
+                // don't make it wait for the periodic retry tick.
+                if (connected && ::storeAndForwardEngine.isInitialized) {
+                    storeAndForwardEngine.triggerImmediateCheck()
+                }
             }
         )
 
@@ -330,7 +345,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val directRoute = Route.direct(localNodeId, peer.peerId)
                 routeRepository.saveRoute(directRoute)
                 _routes.value = routeRepository.getAllValidRoutes()
-                storeAndForwardEngine.processPendingRetries()
+                storeAndForwardEngine.triggerImmediateCheck()
                 broadcastTopologyGossip()
             }
         }
@@ -1157,9 +1172,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val result = messageForwarder.processIncomingPacket(packet, senderAddress)
 
         // ACKs only update the original message status inside the forwarder;
-        // refresh the UI list so SENDING -> DELIVERED flips promptly.
+        // refresh the UI list so SENDING -> DELIVERED flips promptly. A relayed
+        // ACK belongs to another node and does not touch local status.
         if (packet.header.type == MessageType.ACK) {
-            _messages.value = messageRepository.getAllMessages()
+            if (result == ForwardingResult.DELIVERED_LOCALLY) {
+                _messages.value = messageRepository.getAllMessages()
+            }
             return
         }
 
