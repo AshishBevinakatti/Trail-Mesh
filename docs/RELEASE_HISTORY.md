@@ -7,7 +7,40 @@ This document tracks all Over-The-Air (OTA) releases published to the public rel
 
 ## Published Releases
 
-### TrailMesh v1.2.2 (Current Latest Release)
+### TrailMesh v1.3.0 (Current Latest Release)
+
+| Attribute | Value |
+|:----------|:------|
+| **Release Tag** | `v1.3.0` |
+| **Release Name** | `TrailMesh 1.3.0` |
+| **Published Date** | 2026-10-31 |
+| **Package ID** | `com.example.mini_project` |
+| **Version Code** | `6` |
+| **Version Name** | `1.3.0` |
+| **Min SDK / Target SDK** | `26` / `37` |
+| **Release URL** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/tag/v1.3.0 |
+| **APK Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.3.0/trailmesh.apk |
+| **Metadata Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.3.0/update.json |
+| **Checksum Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.3.0/trailmesh.apk.sha256 |
+| **APK SHA-256 Digest** | `2087cdb0ff9eb480880eae45bfb1b04bb4e085ab6b5fffcd188df64ab45f4574` |
+| **Signing Certificate SHA-256** | `5C:94:E6:5A:73:2B:36:62:C4:C1:C7:16:5C:D3:13:08:31:AA:95:EE:FF:92:CE:B7:BB:C1:FF:E5:23:91:AC:BD` |
+
+#### Published Metadata (`update.json`):
+```json
+{
+  "versionName": "1.3.0",
+  "versionCode": 6,
+  "apkFileName": "trailmesh.apk",
+  "releaseNotes": "- Trek Management & Trek Dashboard with live member reachability\n- Cryptographically isolated trek chats with per-trek unread tracking\n- Real-time member monitoring & 60-second disconnection warning alerts\n- Intelligent 2-stage SOS escalation (Trek scope -> Cross-trek emergency broadcast)\n- 24-byte random cryptographic invite keys with Android Keystore integration\n- Persistent treks list & seamless active trek switching\n- 8 distinct notification channels with tap-to-navigate intents",
+  "minimumSupportedVersionCode": 1,
+  "forceUpdate": false,
+  "apkSha256": "2087cdb0ff9eb480880eae45bfb1b04bb4e085ab6b5fffcd188df64ab45f4574"
+}
+```
+
+---
+
+### TrailMesh v1.2.2
 
 | Attribute | Value |
 |:----------|:------|
