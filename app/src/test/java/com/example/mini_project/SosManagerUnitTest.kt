@@ -139,4 +139,97 @@ class SosManagerUnitTest {
 
         sosManager.clear()
     }
+
+    @Test
+    fun testHandleBeaconSosFiresImmediateAlert() = runBlocking {
+        var alertNotified: DistressAlert? = null
+        sosManager = SosManager(
+            localNodeId = "NODE_A",
+            scope = this,
+            sendBroadcastPacket = { broadcastedPackets.add(it) }
+        )
+        sosManager.onEmergencyAlertReceived = { alert ->
+            alertNotified = alert
+        }
+
+        val alert = sosManager.handleBeaconSos(
+            senderNodeId = "NODE_PEER",
+            senderDisplayName = "Charlie",
+            trekId = "TRK_HIMALAYA"
+        )
+
+        assertNotNull("Beacon SOS must create DistressAlert immediately", alert)
+        assertEquals("NODE_PEER", alert!!.senderId)
+        assertEquals("Charlie", alert.senderName)
+        assertFalse(alert.isResolved)
+
+        assertNotNull("Callback must be notified for beacon SOS", alertNotified)
+        assertEquals("NODE_PEER", alertNotified!!.senderId)
+
+        // Subsequent identical beacon SOS should NOT duplicate or re-fire
+        var secondNotification: DistressAlert? = null
+        sosManager.onEmergencyAlertReceived = { secondNotification = it }
+        val duplicateAlert = sosManager.handleBeaconSos("NODE_PEER", "Charlie", "TRK_HIMALAYA")
+        org.junit.Assert.assertNull("Duplicate active beacon SOS must be ignored", duplicateAlert)
+        org.junit.Assert.assertNull("Duplicate callback should not fire", secondNotification)
+
+        sosManager.clear()
+    }
+
+    @Test
+    fun testHandleBeaconSosIgnoresSelfNode() = runBlocking {
+        var alertNotified: DistressAlert? = null
+        sosManager = SosManager(
+            localNodeId = "NODE_LOCAL",
+            scope = this,
+            sendBroadcastPacket = { broadcastedPackets.add(it) }
+        )
+        sosManager.onEmergencyAlertReceived = { alert ->
+            alertNotified = alert
+        }
+
+        val alert = sosManager.handleBeaconSos("NODE_LOCAL", "Self")
+        org.junit.Assert.assertNull("Self node beacon SOS must be ignored", alert)
+        org.junit.Assert.assertNull("Callback must not fire for self node", alertNotified)
+
+        sosManager.clear()
+    }
+
+    @Test
+    fun testIncomingPacketUpgradesBeaconAlertWithMessageDetails() = runBlocking {
+        sosManager = SosManager(
+            localNodeId = "NODE_A",
+            scope = this,
+            sendBroadcastPacket = { broadcastedPackets.add(it) }
+        )
+
+        // 1. Fast path: beacon arrives first
+        val beaconAlert = sosManager.handleBeaconSos("NODE_B", "Bob", "TRK_1")
+        assertNotNull(beaconAlert)
+        assertEquals("NODE_B", beaconAlert!!.senderId)
+
+        // 2. Full GATT packet arrives shortly after with detailed text
+        val detailedText = "Fell from boulder, possible fracture"
+        val packet = MeshPacket.create(
+            type = MessageType.SOS,
+            messageId = UUID.randomUUID(),
+            sourceId = "NODE_B",
+            destinationId = "BROADCAST",
+            trekId = "TRK_1",
+            ttl = 5,
+            priority = PacketPriority.HIGH,
+            payload = detailedText.toByteArray(StandardCharsets.UTF_8)
+        )
+
+        val packetAlert = sosManager.handleIncomingSosPacket(packet, "Bob")
+        assertNotNull(packetAlert)
+        assertEquals(detailedText, packetAlert!!.messageText)
+
+        // active alert in map should now have the detailed text
+        val currentAlert = sosManager.activeDistressAlerts.value["NODE_B"]
+        assertNotNull(currentAlert)
+        assertEquals(detailedText, currentAlert!!.messageText)
+
+        sosManager.clear()
+    }
 }

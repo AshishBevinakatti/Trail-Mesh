@@ -301,6 +301,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ) {
                     peerManager.updatePeerConnectionState(peer.peerId, ConnectionState.CONNECTED)
                 }
+
+                // Fast-path connectionless distress detection: if beacon indicates active SOS,
+                // trigger local alarm immediately without waiting for GATT connection handshake.
+                if (beacon.payload.isSosActive && !peerManager.isSelfNode(beacon.payload.nodeId)) {
+                    sosManager.handleBeaconSos(
+                        senderNodeId = beacon.payload.nodeId,
+                        senderDisplayName = beacon.payload.displayName,
+                        trekId = userPreferences.getActiveTrekId()
+                    )
+                }
             },
             onPacketReceived = { packet, device ->
                 handleIncomingMeshPacket(packet, device.address)
@@ -506,6 +516,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_permissionsGranted.value && bleManager.isBluetoothEnabled.value) {
             startMeshRadio()
         }
+
+        // Pre-warm JCE crypto providers and entropy in background to avoid cold-start
+        // latency spikes during first emergency SOS or encrypted message dispatch.
+        viewModelScope.launch(Dispatchers.Default) {
+            try {
+                javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+                java.security.SecureRandom().nextBytes(ByteArray(16))
+                java.security.MessageDigest.getInstance("SHA-256").digest(byteArrayOf(0))
+            } catch (e: Exception) {
+                // Ignore pre-warming failure
+            }
+        }
     }
 
     /** Saves a peer and keeps the offline-friendly UI cache in sync. */
@@ -635,6 +657,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         android.util.Log.d("MainViewModel", "[BC] broadcast ${packet.header.type} ${packet.header.messageId} to ${targets.size} peer(s)")
+
+        if (packet.header.priority == PacketPriority.HIGH) {
+            // Emergency SOS: prioritize ready/connected peers first, and dispatch
+            // concurrently so a single slow-connecting node cannot block alerts to everyone.
+            val sortedTargets = targets.sortedByDescending { addr ->
+                if (bleManager.isPeerReady(addr)) 2
+                else if (bleManager.isPeerConnected(addr)) 1
+                else 0
+            }
+            sortedTargets.forEach { addr ->
+                viewModelScope.launch(Dispatchers.IO) {
+                    try {
+                        bleManager.sendPacketConfirmed(addr, packet) { ok ->
+                            android.util.Log.d("MainViewModel", "[BC_SOS] Emergency packet to $addr: success=$ok")
+                        }
+                    } catch (e: Exception) {
+                        android.util.Log.w("MainViewModel", "[BC_SOS] Emergency packet to $addr failed: ${e.message}")
+                    }
+                }
+            }
+            return
+        }
+
         targets.forEach { addr ->
             packetScheduler.enqueue(packet, addr)
         }
@@ -1113,22 +1158,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         userPreferences.setSosActive(true)
         batteryOptimizer.setPowerMode(PowerMode.EMERGENCY_SOS)
 
-        val incident = SosIncident(
-            sosId = sosId,
-            trekId = activeTrekId,
-            senderId = localNodeId,
-            senderName = displayName,
-            createdAt = now,
-            message = text,
-            status = SosStatus.ACTIVE,
-            escalationDeadline = now + userPreferences.getSosAckTimeoutMs(),
-            updatedAt = now,
-            origin = true
-        )
-        sosRepository.saveIncident(incident)
-        scheduleSosEscalation(incident)
+        // 1. FAST PATH: Update over-the-air beacon payload immediately (< 10ms)
+        // so any nearby listening scanner hears the distress beacon instantly.
+        updateMeshBeacon()
 
-        // Stable ID: the incident, the SOS message and every pulse share it.
+        // 2. FAST PATH: Dispatch the initial high-priority SOS broadcast packet
         sosManager.triggerLocalSos(activeTrekId, displayName, text, sosId)
 
         val sos = Message(
@@ -1145,10 +1179,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isOutgoing = true
         )
 
-        updateMeshBeacon()
-        messageRepository.saveMessage(sos)
-        _messages.value = messageRepository.getAllMessages()
-        refreshSosState()
+        // 3. FAST PATH: Optimistically update in-memory message list for instant UI feedback
+        _messages.update { current -> current + sos }
+
+        val incident = SosIncident(
+            sosId = sosId,
+            trekId = activeTrekId,
+            senderId = localNodeId,
+            senderName = displayName,
+            createdAt = now,
+            message = text,
+            status = SosStatus.ACTIVE,
+            escalationDeadline = now + userPreferences.getSosAckTimeoutMs(),
+            updatedAt = now,
+            origin = true
+        )
+        scheduleSosEscalation(incident)
+
+        // 4. BACKGROUND PATH: Persist to SQLite and refresh state off the main UI thread
+        viewModelScope.launch(Dispatchers.IO) {
+            sosRepository.saveIncident(incident)
+            messageRepository.saveMessage(sos)
+            refreshSosState()
+        }
     }
 
     fun cancelSos() {
@@ -2182,7 +2235,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isOutgoing = false
                     )
                     messageRepository.saveMessage(incomingSos)
-                    _messages.value = messageRepository.getAllMessages()
+                    _messages.update { current ->
+                        if (current.any { it.messageId == incomingSos.messageId }) current
+                        else current + incomingSos
+                    }
                     recordIncomingSosIncident(
                         sosId = packet.header.messageId.toString(),
                         trekId = packet.header.trekId.trim(),

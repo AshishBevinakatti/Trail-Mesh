@@ -217,6 +217,39 @@ class SosManager(
     }
 
     /**
+     * Fast-path connectionless distress detection from over-the-air BLE beacons.
+     * Fires immediately upon scanning an active SOS beacon from a peer node without
+     * waiting for GATT connection establishment.
+     */
+    fun handleBeaconSos(
+        senderNodeId: String,
+        senderDisplayName: String,
+        trekId: String? = null
+    ): DistressAlert? {
+        if (senderNodeId.trim().equals(localNodeId.trim(), ignoreCase = true)) return null
+
+        val existing = _activeDistressAlerts.value[senderNodeId]
+        if (existing != null && !existing.isResolved) {
+            // Already tracking this peer's active distress alert
+            return null
+        }
+
+        val alert = DistressAlert(
+            alertId = "beacon-sos-$senderNodeId-${System.currentTimeMillis()}",
+            senderId = senderNodeId,
+            senderName = senderDisplayName.takeIf { it.isNotBlank() } ?: "Node-$senderNodeId",
+            trekId = trekId ?: Message.GENERAL_TREK_ID,
+            timestamp = System.currentTimeMillis(),
+            messageText = "EMERGENCY: Distress beacon detected from ${senderDisplayName.ifBlank { senderNodeId }}!",
+            isResolved = false
+        )
+
+        updateAlert(alert)
+        onEmergencyAlertReceived?.invoke(alert)
+        return alert
+    }
+
+    /**
      * Construct a standard high-priority SOS mesh packet.
      */
     fun buildSosPacket(
