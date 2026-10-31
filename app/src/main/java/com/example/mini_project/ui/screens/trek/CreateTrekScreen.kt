@@ -46,6 +46,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import com.example.mini_project.R
+import com.example.mini_project.domain.model.TrekPrivacy
 import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.components.TrailMeshTopBar
 import com.example.mini_project.ui.theme.TrailMeshColors
@@ -278,7 +279,11 @@ fun CreateTrekScreen(
                     if (trekName.isBlank()) {
                         errorMessage = "Please enter a valid trek name."
                     } else {
-                        viewModel.createTrek(trekName.trim(), if (isInviteOnly) "INVITE" else null)
+                        viewModel.createTrek(
+                            name = trekName.trim(),
+                            description = description.trim(),
+                            privacy = if (isInviteOnly) TrekPrivacy.INVITE_ONLY else TrekPrivacy.OPEN
+                        )
                         onTrekCreated()
                     }
                 },

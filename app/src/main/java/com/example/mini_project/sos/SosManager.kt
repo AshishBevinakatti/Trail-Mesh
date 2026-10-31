@@ -59,6 +59,7 @@ class SosManager(
 
     private var broadcastRepeatJob: Job? = null
     private var currentAlertText: String = ""
+    private var currentLocalSosId: String? = null
 
     /**
      * Optional E2E protection for SOS payloads (trek passkey). Relays forward
@@ -76,12 +77,15 @@ class SosManager(
     fun triggerLocalSos(
         trekId: String,
         displayName: String,
-        alertReason: String = "EMERGENCY: Trekker in distress! Immediate assistance required."
-    ) {
+        alertReason: String = "EMERGENCY: Trekker in distress! Immediate assistance required.",
+        /** Stable ID shared with the persisted SosIncident (default: random). */
+        sosId: String = UUID.randomUUID().toString()
+    ): String {
         _isLocalSosActive.value = true
         currentAlertText = alertReason
 
-        val alertId = UUID.randomUUID().toString()
+        val alertId = sosId
+        currentLocalSosId = alertId
         val localAlert = DistressAlert(
             alertId = alertId,
             senderId = localNodeId,
@@ -125,6 +129,7 @@ class SosManager(
                 // Stopped
             }
         }
+        return alertId
     }
 
     /**
@@ -139,6 +144,7 @@ class SosManager(
         _isLocalSosActive.value = false
         broadcastRepeatJob?.cancel()
         broadcastRepeatJob = null
+        currentLocalSosId = null
 
         val resolutionText = "$RESOLVED_PREFIX Distress resolved by trekker $displayName."
         val cancelAlertId = UUID.randomUUID().toString()
@@ -166,11 +172,19 @@ class SosManager(
     /** Optional E2E reveal for incoming SOS payloads; null result = keep raw. */
     var payloadDecrypt: ((ByteArray) -> ByteArray?)? = null
 
+    /**
+     * Trek-aware reveal. Preferred over [payloadDecrypt] when the packet's
+     * trek is not the currently active one; null result = keep raw.
+     */
+    var payloadDecryptForTrek: ((ByteArray, String) -> ByteArray?)? = null
+
     fun handleIncomingSosPacket(packet: MeshPacket, senderDisplayName: String? = null): DistressAlert? {
         if (packet.header.type != MessageType.SOS) return null
 
         val raw = try {
-            payloadDecrypt?.invoke(packet.payload) ?: packet.payload
+            payloadDecryptForTrek?.invoke(packet.payload, packet.header.trekId)
+                ?: payloadDecrypt?.invoke(packet.payload)
+                ?: packet.payload
         } catch (e: Exception) {
             packet.payload
         }
@@ -232,6 +246,114 @@ class SosManager(
             priority = PacketPriority.HIGH,
             payload = payloadBytes
         )
+    }
+
+    fun getLocalSosId(): String? = currentLocalSosId
+
+    fun buildAckPacket(
+        sosId: String,
+        trekId: String,
+        destinationId: String,
+        type: com.example.mini_project.domain.model.SosAckType,
+        message: String = "",
+        responderName: String = ""
+    ): MeshPacket {
+        val payload = SosProtocol.encodeAck(
+            SosAckPayload(
+                sosId = sosId,
+                type = type,
+                responderId = localNodeId,
+                responderName = responderName,
+                message = message,
+                timestamp = System.currentTimeMillis()
+            )
+        )
+        return MeshPacket.create(
+            type = MessageType.SOS_ACK,
+            sourceId = localNodeId,
+            destinationId = destinationId,
+            trekId = trekId,
+            ttl = Message.DEFAULT_TTL,
+            priority = PacketPriority.HIGH,
+            payload = payload
+        )
+    }
+
+    fun buildControlPacket(
+        sosId: String,
+        trekId: String,
+        action: SosControlAction,
+        message: String = ""
+    ): MeshPacket {
+        val payload = SosProtocol.encodeControl(
+            SosControlPayload(
+                sosId = sosId,
+                action = action,
+                senderId = localNodeId,
+                message = message,
+                timestamp = System.currentTimeMillis()
+            )
+        )
+        return MeshPacket.create(
+            type = MessageType.SOS_CONTROL,
+            sourceId = localNodeId,
+            destinationId = Message.BROADCAST_DESTINATION,
+            trekId = trekId,
+            ttl = Message.DEFAULT_TTL,
+            priority = PacketPriority.HIGH,
+            payload = payload
+        )
+    }
+
+    /**
+     * Cross-trek escalation goes to the general namespace so every device in
+     * radio range sees it, not only members of the incident trek.
+     */
+    fun buildEmergencyPacket(
+        sosId: String,
+        originTrekId: String,
+        senderName: String,
+        message: String,
+        createdAt: Long = System.currentTimeMillis(),
+        latitude: Double? = null,
+        longitude: Double? = null
+    ): MeshPacket {
+        val payload = SosProtocol.encodeEmergency(
+            EmergencyPayload(
+                sosId = sosId,
+                originTrekId = originTrekId,
+                senderId = localNodeId,
+                senderName = senderName,
+                message = message,
+                createdAt = createdAt,
+                latitude = latitude,
+                longitude = longitude
+            )
+        )
+        return MeshPacket.create(
+            type = MessageType.EMERGENCY_BROADCAST,
+            sourceId = localNodeId,
+            destinationId = Message.BROADCAST_DESTINATION,
+            trekId = Message.GENERAL_TREK_ID,
+            ttl = Message.DEFAULT_TTL,
+            priority = PacketPriority.HIGH,
+            payload = payload
+        )
+    }
+
+    fun parseAck(packet: MeshPacket): SosAckPayload? {
+        if (packet.header.type != MessageType.SOS_ACK) return null
+        return SosProtocol.decodeAck(String(packet.payload, StandardCharsets.UTF_8))
+    }
+
+    fun parseControl(packet: MeshPacket): SosControlPayload? {
+        if (packet.header.type != MessageType.SOS_CONTROL) return null
+        return SosProtocol.decodeControl(String(packet.payload, StandardCharsets.UTF_8))
+    }
+
+    fun parseEmergency(packet: MeshPacket): EmergencyPayload? {
+        if (packet.header.type != MessageType.EMERGENCY_BROADCAST) return null
+        return SosProtocol.decodeEmergency(String(packet.payload, StandardCharsets.UTF_8))
     }
 
     fun getActiveUnresolvedAlerts(): List<DistressAlert> {

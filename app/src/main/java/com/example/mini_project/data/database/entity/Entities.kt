@@ -23,7 +23,11 @@ data class TrekEntity(
     val creatorId: String,
     val createdAt: Long,
     val status: String,
-    val passkey: String?
+    val passkey: String?,
+    val description: String = "",
+    val privacyMode: String = "INVITE_ONLY",
+    val ownerId: String = creatorId,
+    val archived: Boolean = false
 ) {
     fun toDomain(): Trek = Trek(
         trekId = trekId,
@@ -31,7 +35,15 @@ data class TrekEntity(
         creatorId = creatorId,
         createdAt = createdAt,
         status = status,
-        passkey = passkey
+        passkey = passkey,
+        description = description,
+        privacyMode = try {
+            com.example.mini_project.domain.model.TrekPrivacy.valueOf(privacyMode)
+        } catch (e: Exception) {
+            com.example.mini_project.domain.model.TrekPrivacy.INVITE_ONLY
+        },
+        ownerId = ownerId,
+        archived = archived
     )
 
     companion object {
@@ -41,7 +53,11 @@ data class TrekEntity(
             creatorId = trek.creatorId,
             createdAt = trek.createdAt,
             status = trek.status,
-            passkey = trek.passkey
+            passkey = trek.passkey,
+            description = trek.description,
+            privacyMode = trek.privacyMode.name,
+            ownerId = trek.ownerId,
+            archived = trek.archived
         )
     }
 }
@@ -260,3 +276,176 @@ data class AcknowledgementEntity(
     val status: String,
     val timestamp: Long
 )
+
+@Entity(
+    tableName = "sos_incidents",
+    indices = [
+        Index(value = ["trekId"]),
+        Index(value = ["senderId"]),
+        Index(value = ["status"]),
+        Index(value = ["escalationDeadline"])
+    ]
+)
+data class SosIncidentEntity(
+    @PrimaryKey val sosId: String,
+    val trekId: String,
+    val senderId: String,
+    val senderName: String,
+    val createdAt: Long,
+    val latitude: Double?,
+    val longitude: Double?,
+    val locationAccuracyMeters: Float?,
+    val locationAgeMs: Long?,
+    val message: String,
+    val status: String,
+    val escalationDeadline: Long,
+    val updatedAt: Long,
+    val origin: Boolean,
+    val escalationBroadcastAt: Long?
+) {
+    fun toDomain(): com.example.mini_project.domain.model.SosIncident =
+        com.example.mini_project.domain.model.SosIncident(
+            sosId = sosId,
+            trekId = trekId,
+            senderId = senderId,
+            senderName = senderName,
+            createdAt = createdAt,
+            latitude = latitude,
+            longitude = longitude,
+            locationAccuracyMeters = locationAccuracyMeters,
+            locationAgeMs = locationAgeMs,
+            message = message,
+            status = try {
+                com.example.mini_project.domain.model.SosStatus.valueOf(status)
+            } catch (e: Exception) {
+                com.example.mini_project.domain.model.SosStatus.ACTIVE
+            },
+            escalationDeadline = escalationDeadline,
+            updatedAt = updatedAt,
+            origin = origin,
+            escalationBroadcastAt = escalationBroadcastAt
+        )
+
+    companion object {
+        fun fromDomain(incident: com.example.mini_project.domain.model.SosIncident): SosIncidentEntity =
+            SosIncidentEntity(
+                sosId = incident.sosId,
+                trekId = incident.trekId,
+                senderId = incident.senderId,
+                senderName = incident.senderName,
+                createdAt = incident.createdAt,
+                latitude = incident.latitude,
+                longitude = incident.longitude,
+                locationAccuracyMeters = incident.locationAccuracyMeters,
+                locationAgeMs = incident.locationAgeMs,
+                message = incident.message,
+                status = incident.status.name,
+                escalationDeadline = incident.escalationDeadline,
+                updatedAt = incident.updatedAt,
+                origin = incident.origin,
+                escalationBroadcastAt = incident.escalationBroadcastAt
+            )
+    }
+}
+
+@Entity(
+    tableName = "sos_acknowledgements",
+    indices = [
+        Index(value = ["sosId"]),
+        Index(value = ["responderId"]),
+        Index(value = ["sosId", "responderId", "type"], unique = true)
+    ]
+)
+data class SosAckEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val sosId: String,
+    val responderId: String,
+    val responderName: String,
+    val type: String,
+    val message: String,
+    val timestamp: Long
+) {
+    fun toDomain(): com.example.mini_project.domain.model.SosAcknowledgement =
+        com.example.mini_project.domain.model.SosAcknowledgement(
+            id = id,
+            sosId = sosId,
+            responderId = responderId,
+            responderName = responderName,
+            type = try {
+                com.example.mini_project.domain.model.SosAckType.valueOf(type)
+            } catch (e: Exception) {
+                com.example.mini_project.domain.model.SosAckType.ACKNOWLEDGED
+            },
+            message = message,
+            timestamp = timestamp
+        )
+
+    companion object {
+        fun fromDomain(ack: com.example.mini_project.domain.model.SosAcknowledgement): SosAckEntity =
+            SosAckEntity(
+                id = ack.id,
+                sosId = ack.sosId,
+                responderId = ack.responderId,
+                responderName = ack.responderName,
+                type = ack.type.name,
+                message = ack.message,
+                timestamp = ack.timestamp
+            )
+    }
+}
+
+@Entity(
+    tableName = "member_events",
+    indices = [
+        Index(value = ["trekId"]),
+        Index(value = ["actorId"]),
+        Index(value = ["type"]),
+        Index(value = ["timestamp"])
+    ]
+)
+data class MemberEventEntity(
+    @PrimaryKey val eventId: String,
+    val trekId: String,
+    val actorId: String,
+    val actorName: String,
+    val type: String,
+    val timestamp: Long,
+    val lastSeen: Long?,
+    val latitude: Double?,
+    val longitude: Double?,
+    val resolved: Boolean
+) {
+    fun toDomain(): com.example.mini_project.domain.model.MemberEvent =
+        com.example.mini_project.domain.model.MemberEvent(
+            eventId = eventId,
+            trekId = trekId,
+            actorId = actorId,
+            actorName = actorName,
+            type = try {
+                com.example.mini_project.domain.model.MemberEventType.valueOf(type)
+            } catch (e: Exception) {
+                com.example.mini_project.domain.model.MemberEventType.DISCONNECTED
+            },
+            timestamp = timestamp,
+            lastSeen = lastSeen,
+            latitude = latitude,
+            longitude = longitude,
+            resolved = resolved
+        )
+
+    companion object {
+        fun fromDomain(event: com.example.mini_project.domain.model.MemberEvent): MemberEventEntity =
+            MemberEventEntity(
+                eventId = event.eventId,
+                trekId = event.trekId,
+                actorId = event.actorId,
+                actorName = event.actorName,
+                type = event.type.name,
+                timestamp = event.timestamp,
+                lastSeen = event.lastSeen,
+                latitude = event.latitude,
+                longitude = event.longitude,
+                resolved = event.resolved
+            )
+    }
+}

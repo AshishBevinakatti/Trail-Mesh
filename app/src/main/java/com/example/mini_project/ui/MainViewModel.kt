@@ -12,14 +12,20 @@ import com.example.mini_project.data.database.TrailMeshDatabase
 import com.example.mini_project.data.preferences.UserPreferences
 import com.example.mini_project.data.repository.ConversationReadRepository
 import com.example.mini_project.data.repository.ImageTransferRepository
+import com.example.mini_project.data.repository.MemberEventRepository
 import com.example.mini_project.data.repository.MessageRepository
 import com.example.mini_project.data.repository.PeerRepository
 import com.example.mini_project.data.repository.RouteRepository
+import com.example.mini_project.data.repository.SosRepository
 import com.example.mini_project.data.repository.TrekRepository
 import com.example.mini_project.domain.conversation.ConversationBuilder
 import com.example.mini_project.domain.model.ConnectionState
 import com.example.mini_project.domain.model.Conversation
 import com.example.mini_project.domain.model.ImageTransfer
+import com.example.mini_project.domain.model.MemberEvent
+import com.example.mini_project.domain.model.MemberEventType
+import com.example.mini_project.domain.model.MemberPresence
+import com.example.mini_project.domain.model.MemberStatus
 import com.example.mini_project.domain.model.Message
 import com.example.mini_project.domain.model.MessageStatus
 import com.example.mini_project.domain.model.MessageType
@@ -27,19 +33,30 @@ import com.example.mini_project.domain.model.PacketPriority
 import com.example.mini_project.domain.model.Peer
 import com.example.mini_project.domain.model.PeerIdentity
 import com.example.mini_project.domain.model.Route
+import com.example.mini_project.domain.model.SosAcknowledgement
+import com.example.mini_project.domain.model.SosAckType
+import com.example.mini_project.domain.model.SosIncident
+import com.example.mini_project.domain.model.SosStatus
 import com.example.mini_project.domain.model.TransferStatus
 import com.example.mini_project.domain.model.TransferTransport
+import com.example.mini_project.domain.model.Trek
+import com.example.mini_project.domain.model.TrekPrivacy
 import com.example.mini_project.mesh.forwarding.DuplicatePacketFilter
 import com.example.mini_project.mesh.forwarding.ForwardingResult
 import com.example.mini_project.mesh.forwarding.MessageForwarder
 import com.example.mini_project.mesh.forwarding.StoreAndForwardEngine
 import com.example.mini_project.mesh.peer.PeerManager
+import com.example.mini_project.mesh.presence.MemberEventProtocol
+import com.example.mini_project.mesh.presence.PresenceEvaluator
 import com.example.mini_project.mesh.recovery.RouteRecoveryEngine
 import com.example.mini_project.mesh.routing.BfsRouter
 import com.example.mini_project.mesh.topology.TopologyGraph
 import com.example.mini_project.resource.battery.BatteryOptimizer
 import com.example.mini_project.resource.battery.PowerMode
 import com.example.mini_project.security.CryptoManager
+import com.example.mini_project.security.TrekInvites
+import com.example.mini_project.sos.SosControlAction
+import com.example.mini_project.sos.SosControlPayload
 import com.example.mini_project.sos.SosManager
 import com.example.mini_project.transfer.classic.ClassicImageProtocol
 import com.example.mini_project.transfer.classic.ClassicImageTransport
@@ -88,12 +105,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val routeRepository = RouteRepository(database)
     val imageTransferRepository = ImageTransferRepository(database)
     val conversationReadRepository = ConversationReadRepository(database)
+    val sosRepository = SosRepository(database)
+    val memberEventRepository = MemberEventRepository(database)
+
+    private val trekCryptoCache = ConcurrentHashMap<String, CryptoManager>()
+
+    private val _treks = MutableStateFlow<List<Trek>>(emptyList())
+    val treks: StateFlow<List<Trek>> = _treks.asStateFlow()
+
+    private val _archivedTreks = MutableStateFlow<List<Trek>>(emptyList())
+    val archivedTreks: StateFlow<List<Trek>> = _archivedTreks.asStateFlow()
+
+    private val _activeTrek = MutableStateFlow<Trek?>(null)
+    val activeTrek: StateFlow<Trek?> = _activeTrek.asStateFlow()
+
+    private val _memberPresences = MutableStateFlow<List<MemberPresence>>(emptyList())
+    val memberPresences: StateFlow<List<MemberPresence>> = _memberPresences.asStateFlow()
+
+    private val _memberEvents = MutableStateFlow<List<MemberEvent>>(emptyList())
+    val memberEvents: StateFlow<List<MemberEvent>> = _memberEvents.asStateFlow()
+
+    private val _sosIncidents = MutableStateFlow<List<SosIncident>>(emptyList())
+    val sosIncidents: StateFlow<List<SosIncident>> = _sosIncidents.asStateFlow()
+
+    private val _sosAcks = MutableStateFlow<Map<String, List<SosAcknowledgement>>>(emptyMap())
+    val sosAcks: StateFlow<Map<String, List<SosAcknowledgement>>> = _sosAcks.asStateFlow()
+
+    private val sosJobs = ConcurrentHashMap<String, Job>()
+    private val memberStatusCache = ConcurrentHashMap<String, MemberStatus>()
+    private val handledEmergencyIds = ConcurrentHashMap.newKeySet<String>()
+    private var memberMonitorJob: Job? = null
+
+    val isLocalSosActive: StateFlow<Boolean>
+        get() = sosManager.isLocalSosActive
 
     val peerManager = PeerManager(localNodeId = localNodeId, scope = viewModelScope)
     val topologyGraph = TopologyGraph()
     val duplicateFilter = DuplicatePacketFilter()
     val batteryOptimizer = BatteryOptimizer(application)
-    var cryptoManager = CryptoManager(userPreferences.getTrekPasskey())
+    var cryptoManager = CryptoManager(null)
     val imageReassembler = ImageReassembler()
     val packetScheduler = PriorityPacketScheduler(packetPacingMs = 35L)
 
@@ -147,6 +197,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /** Every trek, every peer. Chats inbox shows trek labels and identity. */
     val conversations: StateFlow<List<Conversation>> = combine(
         _messages,
         allPeers,
@@ -158,7 +209,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             peers = all,
             onlinePeerIds = live.map { it.peerId }.toSet(),
             localNodeId = localNodeId,
-            readMarkers = reads
+            readMarkers = reads,
+            groupByTrek = true
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /**
+     * Home inbox. General/legacy chats are intentionally separate from trek
+     * chats so switching treks never mixes private group conversations.
+     */
+    val generalConversations: StateFlow<List<Conversation>> = combine(
+        _messages,
+        allPeers,
+        peers,
+        _conversationReads
+    ) { messages, all, live, reads ->
+        ConversationBuilder.build(
+            messages = messages,
+            peers = all,
+            onlinePeerIds = live.map { it.peerId }.toSet(),
+            localNodeId = localNodeId,
+            readMarkers = reads,
+            trekScope = Message.GENERAL_TREK_ID
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -264,9 +336,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 markTransferDelivered(id)
             }
         }
-        // Live crypto reference: re-read on every send so trek changes
-        // (create/join/leave rotate the passkey) take effect immediately.
-        messageForwarder.cryptoProvider = { cryptoManager }
+        // Trek-aware crypto: a retry of an archived-trek message must use that
+        // trek's key, not whatever trek happens to be active now. General chat
+        // deliberately uses no key so it stays readable across treks.
+        messageForwarder.cryptoProviderForTrek = { trekId -> cryptoForTrek(trekId) }
 
         routeRecoveryEngine = RouteRecoveryEngine(
             localNodeId = localNodeId,
@@ -293,9 +366,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         // E2E protection for SOS payloads; relays forward opaque bytes.
         sosManager.payloadEncrypt = { raw ->
-            cryptoManager.takeIf { it.isEncryptionEnabled }?.encrypt(raw) ?: raw
+            val activeCrypto = cryptoForTrek(
+                userPreferences.getActiveTrekId() ?: Message.GENERAL_TREK_ID
+            )
+            activeCrypto.takeIf { it.isEncryptionEnabled }?.encrypt(raw) ?: raw
         }
-        sosManager.payloadDecrypt = { raw -> cryptoManager.decrypt(raw) }
+        sosManager.payloadDecryptForTrek = { raw, trekId -> cryptoForTrek(trekId).decrypt(raw) }
         // Audible + haptic + system-notification alarm for incoming distress.
         // Previously this callback was never assigned, so a delivered SOS was a
         // silent DB row nobody noticed unless staring at the SOS screen.
@@ -334,6 +410,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         _conversationReads.value = storedReads
 
+        restoreTrekState()
+        refreshSosState()
+        restoreSosEscalations()
+        refreshMemberEvents()
+        startMemberMonitor()
+
         refreshPermissions()
 
         // Sync topology, route recovery, and persist peers
@@ -347,6 +429,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _routes.value = routeRepository.getAllValidRoutes()
                 storeAndForwardEngine.triggerImmediateCheck()
                 broadcastTopologyGossip()
+                refreshMemberPresence()
             }
         }
 
@@ -370,6 +453,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _adjacencyList.value = topologyGraph.getSnapshot()
             _routes.value = routeRepository.getAllValidRoutes()
             broadcastTopologyGossip()
+            refreshMemberPresence()
         }
 
         // Start priority packet scheduler worker loop. The send action must
@@ -579,44 +663,449 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         broadcastTopologyGossip()
     }
 
-    fun createTrek(name: String, passkey: String?) {
-        val trekId = "TRK-${UUID.randomUUID().toString().replace("-", "").take(6).uppercase()}"
-        userPreferences.setActiveTrek(trekId, name)
-        userPreferences.setTrekPasskey(passkey)
-        cryptoManager = CryptoManager(passkey)
+    /** `general` route segments and the legacy namespace are the same scope. */
+    fun normalizeTrekScope(trekId: String?): String {
+        val raw = trekId?.trim().orEmpty()
+        return when {
+            raw.isBlank() -> Message.GENERAL_TREK_ID
+            raw.equals("general", ignoreCase = true) -> Message.GENERAL_TREK_ID
+            Message.isGeneralTrek(raw) -> Message.GENERAL_TREK_ID
+            else -> raw.uppercase(java.util.Locale.ROOT)
+        }
+    }
+
+    fun cryptoForTrek(trekId: String?): CryptoManager {
+        val scope = normalizeTrekScope(trekId)
+        if (Message.isGeneralTrek(scope)) return CryptoManager(null)
+        return trekCryptoCache.getOrPut(scope) {
+            CryptoManager(userPreferences.getTrekPasskey(scope))
+        }
+    }
+
+    private fun refreshTrekState() {
+        _treks.value = trekRepository.getActiveTreks()
+        _archivedTreks.value = trekRepository.getArchivedTreks()
+        val activeId = userPreferences.getActiveTrekId()
+        _activeTrek.value = activeId?.let { trekRepository.getTrek(it) }
+    }
+
+    /**
+     * Restores the active trek after process death. A preferences ID that has
+     * no treks row (first upgrade from a build that never persisted treks) is
+     * materialized instead of silently dropping the user into general chat.
+     */
+    private fun restoreTrekState() {
+        val activeId = userPreferences.getActiveTrekId()?.trim()?.takeIf { it.isNotBlank() }
+        if (activeId == null) {
+            cryptoManager = CryptoManager(null)
+            refreshTrekState()
+            refreshMemberPresence()
+            return
+        }
+        val name = userPreferences.getActiveTrekName()?.trim()?.takeIf { it.isNotBlank() }
+            ?: "Trek $activeId"
+        var trek = trekRepository.getTrek(activeId)
+        if (trek == null) {
+            val hasKey = !userPreferences.getTrekPasskey(activeId).isNullOrBlank()
+            trek = Trek(
+                trekId = activeId,
+                trekName = name,
+                creatorId = localNodeId,
+                status = "ACTIVE",
+                privacyMode = if (hasKey) TrekPrivacy.INVITE_ONLY else TrekPrivacy.OPEN
+            )
+            trekRepository.saveTrek(trek)
+        } else if (!trek.isActive) {
+            trek = trekRepository.reopenTrek(activeId) ?: trek
+        }
+        userPreferences.setActiveTrek(trek.trekId, trek.trekName)
+        cryptoManager = cryptoForTrek(trek.trekId)
+        refreshTrekState()
+        refreshMemberPresence()
+    }
+
+    /** Reset radio-visible graph state when the active trek changes. */
+    private fun activateTrekLocally(trek: Trek, key: String?) {
+        userPreferences.setActiveTrek(trek.trekId, trek.trekName)
+        userPreferences.setTrekPasskey(key, trek.trekId)
+        trekCryptoCache.remove(normalizeTrekScope(trek.trekId))
+        cryptoManager = cryptoForTrek(trek.trekId)
+        peerManager.clear()
+        topologyGraph.clear()
+        _routes.value = emptyList()
+        _adjacencyList.value = emptyMap()
+        _activeConnectionsCount.value = 0
+        memberStatusCache.clear()
+        _memberPresences.value = emptyList()
+        _activeTrek.value = trek
+        refreshTrekState()
+        refreshSosState()
+        refreshMemberEvents()
         updateMeshBeacon()
         broadcastTopologyGossip()
     }
 
-    fun joinTrek(trekId: String, trekName: String, passkey: String?) {
-        userPreferences.setActiveTrek(trekId, trekName)
-        userPreferences.setTrekPasskey(passkey)
-        cryptoManager = CryptoManager(passkey)
-        updateMeshBeacon()
-        broadcastTopologyGossip()
+    fun createTrek(
+        name: String,
+        description: String = "",
+        privacy: TrekPrivacy = TrekPrivacy.INVITE_ONLY
+    ): String {
+        val trekId = "TRK-${UUID.randomUUID().toString().replace("-", "").take(6).uppercase()}"
+        val key = if (privacy == TrekPrivacy.INVITE_ONLY) TrekInvites.generateKey() else null
+        val trek = Trek(
+            trekId = trekId,
+            trekName = name.trim(),
+            creatorId = localNodeId,
+            description = description.trim(),
+            privacyMode = privacy
+        )
+        trekRepository.saveTrek(trek)
+        activateTrekLocally(trek, key)
+        return trekId
+    }
+
+    /**
+     * Accepts `TM1|TREK|KEY` or a bare Trek ID. Bare IDs are only appropriate
+     * for open treks and never receive the legacy "INVITE" placeholder key.
+     * @return null on success, otherwise a user-facing error.
+     */
+    fun joinTrek(inviteOrTrekId: String, trekName: String? = null): String? {
+        val parsed = TrekInvites.parse(inviteOrTrekId)
+            ?: return "Enter a valid invite (TM1|TREK|KEY) or Trek ID."
+        val existing = trekRepository.getTrek(parsed.trekId)
+        if (existing?.privacyMode == TrekPrivacy.INVITE_ONLY && parsed.key.isBlank()) {
+            return "This trek is invite-only. Paste the full invite code."
+        }
+        val resolvedName = trekName?.trim()?.takeIf { it.isNotBlank() }
+            ?: existing?.trekName
+            ?: "Trek ${parsed.trekId}"
+        val trek = existing?.copy(
+            trekName = resolvedName,
+            status = "ACTIVE",
+            archived = false
+        ) ?: Trek(
+            trekId = parsed.trekId,
+            trekName = resolvedName,
+            creatorId = localNodeId,
+            privacyMode = if (parsed.key.isNotBlank()) TrekPrivacy.INVITE_ONLY else TrekPrivacy.OPEN
+        )
+        trekRepository.saveTrek(trek)
+        activateTrekLocally(trek, parsed.key.takeIf { it.isNotBlank() })
+        return null
+    }
+
+    fun switchTrek(trekId: String): Boolean {
+        val scope = normalizeTrekScope(trekId)
+        if (Message.isGeneralTrek(scope)) return false
+        val current = trekRepository.getTrek(scope) ?: return false
+        val reopened = if (current.isActive) current else (trekRepository.reopenTrek(scope) ?: current)
+        activateTrekLocally(reopened, userPreferences.getTrekPasskey(scope))
+        return true
     }
 
     fun leaveTrek() {
+        val activeId = userPreferences.getActiveTrekId()
+        if (activeId != null) {
+            trekRepository.markLeft(activeId)
+            val now = System.currentTimeMillis()
+            val event = MemberEvent(
+                eventId = "LEFT|$activeId|$localNodeId|${now / 60_000L}",
+                trekId = activeId,
+                actorId = localNodeId,
+                actorName = userPreferences.getDisplayName(),
+                type = MemberEventType.LEFT_TREK,
+                timestamp = now,
+                lastSeen = now,
+                resolved = true
+            )
+            if (memberEventRepository.saveEvent(event)) broadcastMemberEvent(event)
+            refreshMemberEvents()
+        }
         userPreferences.clearActiveTrek()
+        cryptoManager = CryptoManager(null)
         peerManager.clear()
         topologyGraph.clear()
-        cryptoManager = CryptoManager(null)
         _routes.value = emptyList()
         _adjacencyList.value = emptyMap()
+        _activeConnectionsCount.value = 0
+        memberStatusCache.clear()
+        _memberPresences.value = emptyList()
+        _activeTrek.value = null
+        refreshTrekState()
+        refreshSosState()
+        refreshMemberEvents()
         updateMeshBeacon()
+        broadcastTopologyGossip()
+    }
+
+    fun getTrekInvite(trekId: String? = userPreferences.getActiveTrekId()): String? {
+        val id = trekId?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        val trek = trekRepository.getTrek(id) ?: return null
+        if (trek.privacyMode == TrekPrivacy.OPEN) return id
+        val key = userPreferences.getTrekPasskey(id) ?: return null
+        return try {
+            TrekInvites.createInvite(id, key)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun startMemberMonitor() {
+        memberMonitorJob?.cancel()
+        memberMonitorJob = viewModelScope.launch {
+            while (isActive) {
+                delay(5_000L)
+                if (userPreferences.getActiveTrekId() != null) {
+                    refreshMemberPresence()
+                }
+            }
+        }
+    }
+
+    /**
+     * Recompute dashboard presence. Status transitions are persisted and
+     * gossiped as MEMBER_EVENT; unchanged samples only refresh the list.
+     */
+    fun refreshMemberPresence() {
+        val trekId = userPreferences.getActiveTrekId() ?: run {
+            _memberPresences.value = emptyList()
+            return
+        }
+        val now = System.currentTimeMillis()
+        val livePeers = peerManager.getAllPeers().associateBy {
+            PeerIdentity.normalize(it.peerId)
+        }
+        val peers = (_knownPeers.value + peerManager.getAllPeers())
+            .distinctBy { PeerIdentity.normalize(it.peerId) }
+            .filter {
+                it.trekId.equals(trekId, ignoreCase = true) &&
+                    !peerManager.isSelfNode(it.peerId)
+            }
+
+        val presences = peers.map { peer ->
+            val live = livePeers[PeerIdentity.normalize(peer.peerId)] != null
+            PresenceEvaluator.evaluate(
+                trekId = trekId,
+                peer = peer,
+                now = now,
+                hasLiveBeacon = live,
+                isGossipFresh = peerManager.isGossipFresh(peer.peerId)
+            )
+        }.sortedWith(
+            compareBy<MemberPresence> { presencePriority(it.status) }
+                .thenByDescending { it.lastSeen ?: 0L }
+        )
+        _memberPresences.value = presences
+
+        if (memberStatusCache.isEmpty()) {
+            // Startup/trek-switch seed: never emit events for a pre-existing
+            // state that the user simply has not seen yet.
+            presences.forEach { memberStatusCache[presenceKey(it.trekId, it.peerId)] = it.status }
+            return
+        }
+
+        presences.forEach { presence ->
+            val key = presenceKey(presence.trekId, presence.peerId)
+            val previous = memberStatusCache.put(key, presence.status)
+            when {
+                PresenceEvaluator.shouldRecordDisconnect(previous, presence.status) ->
+                    recordMemberDisconnect(presence, previous)
+                PresenceEvaluator.shouldRecordReconnect(previous, presence.status) ->
+                    recordMemberReconnect(presence)
+            }
+        }
+    }
+
+    private fun presenceKey(trekId: String, peerId: String): String =
+        "${normalizeTrekScope(trekId)}|${PeerIdentity.normalize(peerId)}"
+
+    private fun presencePriority(status: MemberStatus): Int = when (status) {
+        MemberStatus.ONLINE -> 0
+        MemberStatus.RELAYED -> 1
+        MemberStatus.SUSPECTED_DISCONNECTED -> 2
+        MemberStatus.DISCONNECTED -> 3
+        MemberStatus.LEFT_TREK -> 4
+    }
+
+    private fun recordMemberDisconnect(presence: MemberPresence, previous: MemberStatus?) {
+        val now = System.currentTimeMillis()
+        val lastSeen = presence.lastSeen ?: 0L
+        val event = MemberEvent(
+            eventId = "D|${normalizeTrekScope(presence.trekId)}|${presence.peerId}|$lastSeen",
+            trekId = normalizeTrekScope(presence.trekId),
+            actorId = presence.peerId,
+            actorName = presence.displayName,
+            type = MemberEventType.DISCONNECTED,
+            timestamp = now,
+            lastSeen = presence.lastSeen,
+            longitude = null,
+            latitude = null
+        )
+        if (memberEventRepository.saveEvent(event)) {
+            broadcastMemberEvent(event)
+            notifyMemberEvent(event)
+            refreshMemberEvents()
+        }
+        android.util.Log.d(
+            "MainViewModel",
+            "[PRESENCE] ${presence.displayName} ${previous ?: "?"} -> DISCONNECTED"
+        )
+    }
+
+    private fun recordMemberReconnect(presence: MemberPresence) {
+        val now = System.currentTimeMillis()
+        memberEventRepository.resolveDisconnectEvents(
+            normalizeTrekScope(presence.trekId),
+            presence.peerId,
+            now
+        )
+        val event = MemberEvent(
+            eventId = "R|${normalizeTrekScope(presence.trekId)}|${presence.peerId}|${now / 60_000L}",
+            trekId = normalizeTrekScope(presence.trekId),
+            actorId = presence.peerId,
+            actorName = presence.displayName,
+            type = MemberEventType.RECONNECTED,
+            timestamp = now,
+            lastSeen = presence.lastSeen,
+            resolved = true
+        )
+        if (memberEventRepository.saveEvent(event)) {
+            broadcastMemberEvent(event)
+            notifyMemberEvent(event)
+            refreshMemberEvents()
+        }
+    }
+
+    private fun refreshMemberEvents() {
+        val trekId = userPreferences.getActiveTrekId()
+        _memberEvents.value = if (trekId == null) emptyList()
+        else memberEventRepository.getEventsForTrek(trekId)
+    }
+
+    private fun broadcastMemberEvent(event: MemberEvent) {
+        val packet = MeshPacket.create(
+            type = MessageType.MEMBER_EVENT,
+            messageId = UUID.randomUUID(),
+            sourceId = localNodeId,
+            destinationId = Message.BROADCAST_DESTINATION,
+            trekId = event.trekId,
+            ttl = Message.DEFAULT_TTL,
+            priority = PacketPriority.MEDIUM,
+            payload = MemberEventProtocol.encode(event)
+        )
+        broadcastPacket(packet)
+    }
+
+    private fun handleIncomingMemberEvent(packet: MeshPacket) {
+        val event = MemberEventProtocol.decode(packet.payload) ?: return
+        if (event.actorId == localNodeId) return
+        if (!memberEventRepository.saveEvent(event)) return
+        if (event.type == MemberEventType.RECONNECTED) {
+            memberEventRepository.resolveDisconnectEvents(
+                event.trekId,
+                event.actorId,
+                event.timestamp
+            )
+        }
+        val key = presenceKey(event.trekId, event.actorId)
+        when (event.type) {
+            MemberEventType.DISCONNECTED -> memberStatusCache[key] = MemberStatus.DISCONNECTED
+            MemberEventType.RECONNECTED -> {
+                if (memberStatusCache[key] == MemberStatus.DISCONNECTED) {
+                    memberStatusCache[key] = MemberStatus.ONLINE
+                }
+            }
+            MemberEventType.LEFT_TREK -> memberStatusCache[key] = MemberStatus.LEFT_TREK
+        }
+        notifyMemberEvent(event)
+        refreshMemberEvents()
+        refreshMemberPresence()
+    }
+
+    private fun notifyMemberEvent(event: MemberEvent) {
+        try {
+            val app = getApplication<Application>()
+            val channelId = "trailmesh_member_v1"
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                app.getSystemService(android.app.NotificationManager::class.java)
+                    ?.createNotificationChannel(
+                        android.app.NotificationChannel(
+                            channelId,
+                            "Trek member activity",
+                            android.app.NotificationManager.IMPORTANCE_DEFAULT
+                        ).apply { description = "Hiker disconnect and reconnect alerts" }
+                    )
+            }
+            val title = when (event.type) {
+                MemberEventType.DISCONNECTED -> "${event.actorName.ifBlank { event.actorId }} disconnected"
+                MemberEventType.RECONNECTED -> "${event.actorName.ifBlank { event.actorId }} reconnected"
+                MemberEventType.LEFT_TREK -> "${event.actorName.ifBlank { event.actorId }} left the trek"
+            }
+            val mutFlag = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
+                android.app.PendingIntent.FLAG_IMMUTABLE else 0
+            val openDashboard = android.app.PendingIntent.getActivity(
+                app,
+                ("member_notif|${event.trekId}|${event.eventId}").hashCode(),
+                android.content.Intent(app, com.example.mini_project.MainActivity::class.java)
+                    .setAction("com.example.mini_project.TREK_DASHBOARD")
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    .putExtra(EXTRA_SOS_ACTION, "TREK_DASHBOARD")
+                    .putExtra(EXTRA_SOS_TREK_ID, event.trekId),
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or mutFlag
+            )
+            val notification = androidx.core.app.NotificationCompat.Builder(app, channelId)
+                .setSmallIcon(com.example.mini_project.R.mipmap.ic_launcher)
+                .setContentTitle(title)
+                .setContentText("Trek: ${event.trekId}")
+                .setPriority(androidx.core.app.NotificationCompat.PRIORITY_DEFAULT)
+                .setAutoCancel(true)
+                .setContentIntent(openDashboard)
+                .build()
+            val canNotify = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    app, android.Manifest.permission.POST_NOTIFICATIONS
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (canNotify) {
+                androidx.core.app.NotificationManagerCompat.from(app).notify(
+                    ("member|${event.trekId}|${event.eventId}").hashCode(),
+                    notification
+                )
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("MainViewModel", "[PRESENCE] notification failed: ${e.message}")
+        }
     }
 
     fun triggerSos(alertText: String) {
-        val activeTrekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
+        val activeTrekId = userPreferences.getActiveTrekId() ?: Message.GENERAL_TREK_ID
         val displayName = userPreferences.getDisplayName()
-
+        val now = System.currentTimeMillis()
         val text = alertText.ifBlank { "EMERGENCY: Trekker in distress! Needs immediate assistance." }
+        val sosId = UUID.randomUUID().toString()
+
         userPreferences.setSosActive(true)
         batteryOptimizer.setPowerMode(PowerMode.EMERGENCY_SOS)
-        sosManager.triggerLocalSos(activeTrekId, displayName, text)
+
+        val incident = SosIncident(
+            sosId = sosId,
+            trekId = activeTrekId,
+            senderId = localNodeId,
+            senderName = displayName,
+            createdAt = now,
+            message = text,
+            status = SosStatus.ACTIVE,
+            escalationDeadline = now + userPreferences.getSosAckTimeoutMs(),
+            updatedAt = now,
+            origin = true
+        )
+        sosRepository.saveIncident(incident)
+        scheduleSosEscalation(incident)
+
+        // Stable ID: the incident, the SOS message and every pulse share it.
+        sosManager.triggerLocalSos(activeTrekId, displayName, text, sosId)
 
         val sos = Message(
-            messageId = UUID.randomUUID().toString(),
+            messageId = sosId,
             senderId = localNodeId,
             senderName = displayName,
             destinationId = Message.BROADCAST_DESTINATION,
@@ -632,21 +1121,472 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateMeshBeacon()
         messageRepository.saveMessage(sos)
         _messages.value = messageRepository.getAllMessages()
+        refreshSosState()
     }
 
     fun cancelSos() {
-        val activeTrekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
+        val activeTrekId = userPreferences.getActiveTrekId() ?: Message.GENERAL_TREK_ID
         val displayName = userPreferences.getDisplayName()
+        val incident = sosRepository.getOpenIncidents().firstOrNull {
+            it.origin && it.trekId.equals(activeTrekId, ignoreCase = true)
+        }
 
         userPreferences.setSosActive(false)
         batteryOptimizer.setPowerMode(PowerMode.ACTIVE_HIKING)
         sosManager.cancelLocalSos(activeTrekId, displayName)
+        if (incident != null) {
+            sosJobs.remove(incident.sosId)?.cancel()
+            sosRepository.saveIncident(
+                incident.copy(
+                    status = SosStatus.CANCELLED,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+            broadcastSosControl(incident, SosControlAction.CANCEL, "SOS cancelled")
+            refreshSosState()
+        }
         updateMeshBeacon()
     }
 
-    fun sendTextMessage(destinationId: String, content: String) {
+    fun acknowledgeSos(
+        sosId: String,
+        type: SosAckType = SosAckType.COMING,
+        message: String = ""
+    ): Boolean {
+        val incident = sosRepository.getIncident(sosId) ?: return false
+        if (!incident.isOpen) return false
+        val ack = SosAcknowledgement(
+            sosId = sosId,
+            responderId = localNodeId,
+            responderName = userPreferences.getDisplayName(),
+            type = type,
+            message = message,
+            timestamp = System.currentTimeMillis()
+        )
+        if (!sosRepository.saveAcknowledgement(ack)) return false
+        if (incident.senderId != localNodeId) {
+            sendSosControlPacket(
+                sosManager.buildAckPacket(
+                    sosId = sosId,
+                    trekId = incident.trekId,
+                    destinationId = incident.senderId,
+                    type = type,
+                    message = message,
+                    responderName = userPreferences.getDisplayName()
+                ),
+                incident.senderId
+            )
+        }
+        if (incident.origin) {
+            // Any explicit acknowledgement cancels automatic escalation.
+            sosJobs.remove(sosId)?.cancel()
+        }
+        refreshSosState()
+        return true
+    }
+
+    fun resolveSos(sosId: String) {
+        val incident = sosRepository.getIncident(sosId) ?: return
+        if (!incident.origin) return
+        sosJobs.remove(sosId)?.cancel()
+        sosRepository.saveIncident(
+            incident.copy(status = SosStatus.RESOLVED, updatedAt = System.currentTimeMillis())
+        )
+        sosManager.cancelLocalSos(incident.trekId, userPreferences.getDisplayName())
+        broadcastSosControl(incident, SosControlAction.RESOLVE, "Incident resolved")
+        userPreferences.setSosActive(false)
+        updateMeshBeacon()
+        refreshSosState()
+    }
+
+    /** Re-arm deadline timers after process death. */
+    private fun restoreSosEscalations() {
+        sosRepository.getOpenIncidents()
+            .filter { it.origin && it.status == SosStatus.ACTIVE }
+            .forEach { scheduleSosEscalation(it) }
+    }
+
+    private fun scheduleSosEscalation(incident: SosIncident) {
+        if (!incident.origin) return
+        sosJobs.remove(incident.sosId)?.cancel()
+        val waitMs = (incident.escalationDeadline - System.currentTimeMillis()).coerceAtLeast(0L)
+        sosJobs[incident.sosId] = viewModelScope.launch {
+            delay(waitMs)
+            val current = sosRepository.getIncident(incident.sosId) ?: return@launch
+            if (current.status == SosStatus.ACTIVE && current.origin &&
+                sosRepository.getExplicitAckCount(current.sosId) == 0
+            ) {
+                escalateSos(current)
+            }
+            sosJobs.remove(incident.sosId)
+        }
+    }
+
+    /**
+     * No human acknowledged before the deadline: raise the incident to the
+     * general emergency channel. The broadcast marker prevents a late retry
+     * from escalating the same incident twice.
+     */
+    private fun escalateSos(incident: SosIncident) {
+        if (incident.escalationBroadcastAt != null) return
+        val now = System.currentTimeMillis()
+        val escalated = incident.copy(
+            status = SosStatus.ESCALATED,
+            escalationBroadcastAt = now,
+            updatedAt = now
+        )
+        sosRepository.saveIncident(escalated)
+
+        broadcastPacket(
+            sosManager.buildEmergencyPacket(
+                sosId = incident.sosId,
+                originTrekId = incident.trekId,
+                senderName = incident.senderName,
+                message = incident.message,
+                createdAt = incident.createdAt
+            )
+        )
+
+        val emergencyMessage = Message(
+            messageId = UUID.randomUUID().toString(),
+            senderId = localNodeId,
+            senderName = incident.senderName,
+            destinationId = Message.BROADCAST_DESTINATION,
+            trekId = Message.GENERAL_TREK_ID,
+            type = MessageType.EMERGENCY_BROADCAST,
+            payload = "SOS ESCALATED (${incident.trekId}): ${incident.message}",
+            priority = PacketPriority.HIGH,
+            ttl = Message.DEFAULT_TTL,
+            status = MessageStatus.DELIVERED,
+            isOutgoing = true
+        )
+        messageRepository.saveMessage(emergencyMessage)
+        _messages.value = messageRepository.getAllMessages()
+        refreshSosState()
+    }
+
+    private fun broadcastSosControl(
+        incident: SosIncident,
+        action: SosControlAction,
+        message: String
+    ) {
+        broadcastPacket(
+            sosManager.buildControlPacket(
+                sosId = incident.sosId,
+                trekId = incident.trekId,
+                action = action,
+                message = message
+            )
+        )
+    }
+
+    /** Prefer a unicast ACK; fall back to meshed broadcast if no route exists. */
+    private fun sendSosControlPacket(packet: MeshPacket, destinationId: String) {
+        val address = resolveSendAddress(destinationId)
+        if (address != null) {
+            packetScheduler.enqueue(packet, address)
+        } else {
+            broadcastPacket(packet)
+        }
+    }
+
+    private fun refreshSosState() {
+        val open = sosRepository.getOpenIncidents()
+        _sosIncidents.value = open
+        _sosAcks.value = open.associate { incident ->
+            incident.sosId to sosRepository.getAcknowledgements(incident.sosId)
+        }
+    }
+
+    private fun handleIncomingSosAck(packet: MeshPacket) {
+        val ack = sosManager.parseAck(packet) ?: return
+        val incident = sosRepository.getIncident(ack.sosId) ?: return
+        if (!incident.isOpen) return
+        val responderName = ack.responderName.ifBlank {
+            peerManager.getPeer(ack.responderId)?.displayName ?: "Node-${ack.responderId}"
+        }
+        val ackObj = SosAcknowledgement(
+            sosId = ack.sosId,
+            responderId = ack.responderId,
+            responderName = responderName,
+            type = ack.type,
+            message = ack.message,
+            timestamp = ack.timestamp
+        )
+        val stored = sosRepository.saveAcknowledgement(ackObj)
+        if (stored) {
+            if (incident.origin) {
+                sosJobs.remove(ack.sosId)?.cancel()
+            }
+            notifySosAck(ackObj, incident)
+        }
+        refreshSosState()
+    }
+
+    private fun handleIncomingSosControl(packet: MeshPacket) {
+        val control = sosManager.parseControl(packet) ?: return
+        val incident = sosRepository.getIncident(control.sosId) ?: return
+        when (control.action) {
+            SosControlAction.CANCEL -> {
+                sosJobs.remove(control.sosId)?.cancel()
+                sosRepository.saveIncident(
+                    incident.copy(
+                        status = SosStatus.CANCELLED,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+                cancelSosNotification(control.sosId)
+                if (incident.origin) {
+                    sosManager.cancelLocalSos(incident.trekId, userPreferences.getDisplayName())
+                } else {
+                    stopSosAlarm()
+                }
+                notifySosControl(control, incident)
+                refreshSosState()
+            }
+            SosControlAction.RESOLVE -> {
+                sosJobs.remove(control.sosId)?.cancel()
+                sosRepository.saveIncident(
+                    incident.copy(
+                        status = SosStatus.RESOLVED,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+                cancelSosNotification(control.sosId)
+                if (incident.origin) {
+                    sosManager.cancelLocalSos(incident.trekId, userPreferences.getDisplayName())
+                } else {
+                    stopSosAlarm()
+                }
+                notifySosControl(control, incident)
+                refreshSosState()
+            }
+            SosControlAction.ACK_REQUEST -> {
+                // A relay asking for acknowledgement is informational only.
+            }
+        }
+    }
+
+    private fun notifySosAck(ack: SosAcknowledgement, incident: SosIncident) {
+        try {
+            val app = getApplication<Application>()
+            val channelId = "trailmesh_sos_ack"
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                app.getSystemService(android.app.NotificationManager::class.java)
+                    ?.createNotificationChannel(
+                        android.app.NotificationChannel(
+                            channelId,
+                            "SOS responses",
+                            android.app.NotificationManager.IMPORTANCE_HIGH
+                        ).apply { description = "Responses and acknowledgements to SOS alerts" }
+                    )
+            }
+            val mutFlag = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
+                android.app.PendingIntent.FLAG_IMMUTABLE else 0
+            val openSos = android.app.PendingIntent.getActivity(
+                app,
+                ("sos_ack|${ack.sosId}|${ack.responderId}").hashCode(),
+                android.content.Intent(app, com.example.mini_project.MainActivity::class.java)
+                    .setAction("com.example.mini_project.SOS_VIEW")
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    .putExtra(EXTRA_SOS_ACTION, SOS_ACTION_VIEW)
+                    .putExtra(EXTRA_SOS_ALERT_ID, ack.sosId)
+                    .putExtra(EXTRA_SOS_TREK_ID, incident.trekId),
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or mutFlag
+            )
+            val actionLabel = when (ack.type) {
+                SosAckType.COMING -> "is coming to assist"
+                SosAckType.WITH_PERSON -> "is with the person"
+                SosAckType.SERVICES_CONTACTED -> "contacted emergency services"
+                SosAckType.ACKNOWLEDGED -> "acknowledged the alert"
+            }
+            val body = if (ack.message.isNotBlank()) "${ack.responderName} $actionLabel: \"${ack.message}\"" else "${ack.responderName} $actionLabel"
+            val notification = androidx.core.app.NotificationCompat.Builder(app, channelId)
+                .setSmallIcon(com.example.mini_project.R.mipmap.ic_launcher)
+                .setContentTitle("SOS Response: ${ack.responderName}")
+                .setContentText(body)
+                .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(openSos)
+                .build()
+            val canNotify = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    app, android.Manifest.permission.POST_NOTIFICATIONS
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (canNotify) {
+                androidx.core.app.NotificationManagerCompat.from(app).notify(
+                    ("ack|${ack.sosId}|${ack.responderId}").hashCode(),
+                    notification
+                )
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("MainViewModel", "[SOS] ack notification failed: ${e.message}")
+        }
+    }
+
+    private fun notifySosControl(control: SosControlPayload, incident: SosIncident) {
+        try {
+            val app = getApplication<Application>()
+            val channelId = "trailmesh_sos_ack"
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                app.getSystemService(android.app.NotificationManager::class.java)
+                    ?.createNotificationChannel(
+                        android.app.NotificationChannel(
+                            channelId,
+                            "SOS responses",
+                            android.app.NotificationManager.IMPORTANCE_HIGH
+                        ).apply { description = "Responses and acknowledgements to SOS alerts" }
+                    )
+            }
+            val mutFlag = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
+                android.app.PendingIntent.FLAG_IMMUTABLE else 0
+            val openSos = android.app.PendingIntent.getActivity(
+                app,
+                ("sos_ctrl|${control.sosId}").hashCode(),
+                android.content.Intent(app, com.example.mini_project.MainActivity::class.java)
+                    .setAction("com.example.mini_project.SOS_VIEW")
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    .putExtra(EXTRA_SOS_ACTION, SOS_ACTION_VIEW)
+                    .putExtra(EXTRA_SOS_ALERT_ID, control.sosId)
+                    .putExtra(EXTRA_SOS_TREK_ID, incident.trekId),
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or mutFlag
+            )
+            val actionText = when (control.action) {
+                SosControlAction.CANCEL -> "Cancelled"
+                SosControlAction.RESOLVE -> "Resolved"
+                SosControlAction.ACK_REQUEST -> return
+            }
+            val title = "SOS $actionText"
+            val body = if (control.message.isNotBlank()) "Emergency $actionText: ${control.message}" else "Emergency $actionText for ${incident.trekId}"
+            val notification = androidx.core.app.NotificationCompat.Builder(app, channelId)
+                .setSmallIcon(com.example.mini_project.R.mipmap.ic_launcher)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(openSos)
+                .build()
+            val canNotify = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU ||
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    app, android.Manifest.permission.POST_NOTIFICATIONS
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (canNotify) {
+                androidx.core.app.NotificationManagerCompat.from(app).notify(
+                    ("ctrl|${control.sosId}").hashCode(),
+                    notification
+                )
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("MainViewModel", "[SOS] control notification failed: ${e.message}")
+        }
+    }
+
+    private fun handleIncomingEmergency(packet: MeshPacket) {
+        val payload = sosManager.parseEmergency(packet) ?: return
+        if (payload.senderId == localNodeId) return
+        if (!handledEmergencyIds.add(payload.sosId)) return
+        val existing = sosRepository.getIncident(payload.sosId)
+        val incident = (existing ?: SosIncident(
+            sosId = payload.sosId,
+            trekId = payload.originTrekId,
+            senderId = payload.senderId,
+            senderName = payload.senderName,
+            createdAt = payload.createdAt,
+            latitude = payload.latitude,
+            longitude = payload.longitude,
+            message = payload.message,
+            status = SosStatus.ESCALATED,
+            escalationDeadline = payload.createdAt,
+            updatedAt = System.currentTimeMillis(),
+            origin = false,
+            escalationBroadcastAt = System.currentTimeMillis()
+        )).copy(
+            status = SosStatus.ESCALATED,
+            senderName = existing?.senderName ?: payload.senderName,
+            message = existing?.message ?: payload.message,
+            updatedAt = System.currentTimeMillis()
+        )
+        sosRepository.saveIncident(incident)
+
+        val emergencyMessage = Message(
+            messageId = packet.header.messageId.toString(),
+            senderId = payload.senderId,
+            senderName = payload.senderName.ifBlank { "Node-${payload.senderId}" },
+            destinationId = Message.BROADCAST_DESTINATION,
+            trekId = Message.GENERAL_TREK_ID,
+            type = MessageType.EMERGENCY_BROADCAST,
+            payload = "SOS ESCALATED (${payload.originTrekId}): ${payload.message}",
+            priority = PacketPriority.HIGH,
+            ttl = packet.header.ttl.toInt(),
+            status = MessageStatus.DELIVERED,
+            isOutgoing = false
+        )
+        messageRepository.saveMessage(emergencyMessage)
+        _messages.value = messageRepository.getAllMessages()
+        triggerSosAlarm(
+            com.example.mini_project.sos.DistressAlert(
+                alertId = payload.sosId,
+                senderId = payload.senderId,
+                senderName = payload.senderName,
+                trekId = payload.originTrekId,
+                timestamp = payload.createdAt,
+                messageText = payload.message,
+                isResolved = false,
+                latitude = payload.latitude,
+                longitude = payload.longitude
+            )
+        )
+        refreshSosState()
+    }
+
+    private fun recordIncomingSosIncident(
+        sosId: String,
+        trekId: String,
+        senderId: String,
+        senderName: String,
+        messageText: String,
+        createdAt: Long,
+        resolved: Boolean
+    ) {
+        val existing = sosRepository.getIncident(sosId)
+        if (resolved) {
+            if (existing != null && existing.isOpen) {
+                sosJobs.remove(existing.sosId)?.cancel()
+                sosRepository.saveIncident(
+                    existing.copy(
+                        status = SosStatus.CANCELLED,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+            refreshSosState()
+            return
+        }
+        val incident = existing?.copy(
+            updatedAt = System.currentTimeMillis()
+        ) ?: SosIncident(
+            sosId = sosId,
+            trekId = trekId,
+            senderId = senderId,
+            senderName = senderName,
+            createdAt = createdAt,
+            message = messageText,
+            status = SosStatus.ACTIVE,
+            escalationDeadline = createdAt + userPreferences.getSosAckTimeoutMs(),
+            updatedAt = System.currentTimeMillis(),
+            origin = false
+        )
+        sosRepository.saveIncident(incident)
+        refreshSosState()
+    }
+
+    fun sendTextMessage(destinationId: String, content: String, trekId: String? = null) {
         if (content.isBlank()) return
-        val activeTrekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
+        val activeTrekId = normalizeTrekScope(
+            trekId ?: userPreferences.getActiveTrekId() ?: Message.GENERAL_TREK_ID
+        )
         val displayName = userPreferences.getDisplayName()
 
         val msg = Message(
@@ -691,14 +1631,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun sendImageFromUri(
         destinationId: String,
         uri: Uri,
-        preset: ImageQualityPreset = ImageQualityPreset.BALANCED
+        preset: ImageQualityPreset = ImageQualityPreset.BALANCED,
+        trekId: String? = null
     ) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 ImagePreparer.prepareFromUri(getApplication(), uri, preset)
             }
             when (result) {
-                is ImagePrepareResult.Success -> sendPreparedImage(destinationId, result.image, preset)
+                is ImagePrepareResult.Success ->
+                    sendPreparedImage(destinationId, result.image, preset, trekId)
                 is ImagePrepareResult.Error -> notifyImage(result.message)
             }
         }
@@ -707,7 +1649,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun sendImageFromFile(
         destinationId: String,
         filePath: String,
-        preset: ImageQualityPreset = ImageQualityPreset.BALANCED
+        preset: ImageQualityPreset = ImageQualityPreset.BALANCED,
+        trekId: String? = null
     ) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -715,7 +1658,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             try { File(filePath).delete() } catch (e: Exception) { /* camera temp cleanup */ }
             when (result) {
-                is ImagePrepareResult.Success -> sendPreparedImage(destinationId, result.image, preset)
+                is ImagePrepareResult.Success ->
+                    sendPreparedImage(destinationId, result.image, preset, trekId)
                 is ImagePrepareResult.Error -> notifyImage(result.message)
             }
         }
@@ -725,14 +1669,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun sendImageTransfer(
         destinationId: String,
         imageBytes: ByteArray,
-        preset: ImageQualityPreset = ImageQualityPreset.BALANCED
+        preset: ImageQualityPreset = ImageQualityPreset.BALANCED,
+        trekId: String? = null
     ) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 ImagePreparer.prepareFromBytes(imageBytes, preset)
             }
             when (result) {
-                is ImagePrepareResult.Success -> sendPreparedImage(destinationId, result.image, preset)
+                is ImagePrepareResult.Success ->
+                    sendPreparedImage(destinationId, result.image, preset, trekId)
                 is ImagePrepareResult.Error -> notifyImage(result.message)
             }
         }
@@ -741,7 +1687,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun sendPreparedImage(
         destinationId: String,
         image: com.example.mini_project.transfer.image.PreparedImage,
-        preset: ImageQualityPreset
+        preset: ImageQualityPreset,
+        trekId: String? = null
     ) {
         val destination = destinationId.trim().ifBlank { return }
         if (!batteryOptimizer.isBulkTransferAllowed()) {
@@ -749,7 +1696,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        val activeTrekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
+        val activeTrekId = normalizeTrekScope(
+            trekId ?: userPreferences.getActiveTrekId() ?: Message.GENERAL_TREK_ID
+        )
         val targetAddr = resolveSendAddress(destination)
         if (targetAddr == null && destination != Message.BROADCAST_DESTINATION) {
             notifyImage("No route to this hiker yet. Move closer and try again.")
@@ -1184,16 +2133,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (result == ForwardingResult.DELIVERED_LOCALLY) {
             when (packet.header.type) {
                 MessageType.SOS -> {
-                    sosManager.handleIncomingSosPacket(packet)
+                    val senderId = packet.header.sourceId.trim()
+                    val senderName = peerManager.getPeer(senderId)?.displayName
+                        ?: "Node-$senderId"
+                    val alert = sosManager.handleIncomingSosPacket(packet, senderName)
+                    val decrypted = cryptoForTrek(packet.header.trekId)
+                        .decrypt(packet.payload) ?: packet.payload
+                    val payloadText = String(decrypted, Charsets.UTF_8)
                     val incomingSos = Message(
                         messageId = packet.header.messageId.toString(),
-                        senderId = packet.header.sourceId.trim(),
-                        senderName = peerManager.getPeer(packet.header.sourceId.trim())?.displayName
-                            ?: "Node-${packet.header.sourceId.trim()}",
+                        senderId = senderId,
+                        senderName = senderName,
                         destinationId = packet.header.destinationId.trim(),
                         trekId = packet.header.trekId.trim(),
                         type = MessageType.SOS,
-                        payload = String(packet.payload, Charsets.UTF_8),
+                        payload = payloadText,
                         priority = PacketPriority.HIGH,
                         ttl = packet.header.ttl.toInt(),
                         status = MessageStatus.DELIVERED,
@@ -1202,10 +2156,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     messageRepository.saveMessage(incomingSos)
                     _messages.value = messageRepository.getAllMessages()
+                    recordIncomingSosIncident(
+                        sosId = packet.header.messageId.toString(),
+                        trekId = packet.header.trekId.trim(),
+                        senderId = senderId,
+                        senderName = senderName,
+                        messageText = payloadText,
+                        createdAt = System.currentTimeMillis(),
+                        resolved = alert?.isResolved == true ||
+                            payloadText.startsWith(SosManager.RESOLVED_PREFIX)
+                    )
                 }
 
                 MessageType.TEXT -> {
-                    val decryptedBytes = cryptoManager.decrypt(packet.payload) ?: packet.payload
+                    val decryptedBytes = cryptoForTrek(packet.header.trekId)
+                        .decrypt(packet.payload) ?: packet.payload
                     val text = String(decryptedBytes, Charsets.UTF_8)
                     val incomingMsg = Message(
                         messageId = packet.header.messageId.toString(),
@@ -1294,6 +2259,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
+
+                MessageType.SOS_ACK -> handleIncomingSosAck(packet)
+                MessageType.SOS_CONTROL -> handleIncomingSosControl(packet)
+                MessageType.MEMBER_EVENT -> handleIncomingMemberEvent(packet)
+                MessageType.EMERGENCY_BROADCAST -> handleIncomingEmergency(packet)
 
                 MessageType.PEER_INFO -> {
                     // v2 gossip round: absorb reported edges + note far peers.
@@ -1502,37 +2472,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         const val EXTRA_SOS_ACTION = "extra_sos_action"
         const val EXTRA_SOS_ALERT_ID = "extra_sos_alert_id"
         const val EXTRA_SOS_SENDER_ID = "extra_sos_sender_id"
+        const val EXTRA_SOS_TREK_ID = "extra_sos_trek_id"
         const val EXTRA_CHAT_PEER_ID = "extra_chat_peer_id"
     }
+
+    /** Read markers and notification slots are scoped by trek + peer. */
+    fun chatConversationKey(peerId: String, trekId: String? = null): String {
+        val scope = normalizeTrekScope(trekId ?: userPreferences.getActiveTrekId())
+        return "$scope|${PeerIdentity.normalize(peerId)}"
+    }
+
+    private fun chatNotificationId(peerId: String, trekId: String?): Int =
+        chatConversationKey(peerId, trekId).hashCode()
 
     /** Peer whose chat is currently open on screen (null = no chat open). */
     @Volatile
     var activeChatPeerId: String? = null
         private set
 
+    @Volatile
+    var activeChatTrekId: String? = null
+        private set
+
     /**
      * Called by ChatScreen on enter/exit. Opening a chat also clears any
      * pending notification and records the read marker for that conversation.
      */
-    fun setActiveChat(peerId: String?) {
+    fun setActiveChat(peerId: String?, trekId: String? = null) {
         activeChatPeerId = peerId?.trim()?.takeIf { it.isNotBlank() }
+        activeChatTrekId = if (activeChatPeerId == null) null else normalizeTrekScope(
+            trekId ?: userPreferences.getActiveTrekId()
+        )
         if (peerId != null) {
-            cancelChatNotification(peerId)
-            markConversationRead(peerId)
+            cancelChatNotification(peerId, trekId)
+            markConversationRead(peerId, trekId)
         }
     }
 
     /** Persists the last-seen point so unread badges survive app restarts. */
-    fun markConversationRead(peerId: String) {
-        val key = PeerIdentity.normalize(peerId)
-        if (key.isBlank()) return
+    fun markConversationRead(peerId: String, trekId: String? = null) {
+        val key = chatConversationKey(peerId, trekId)
+        if (key.endsWith("|")) return
         val now = System.currentTimeMillis()
         conversationReadRepository.markRead(key, now)
         _conversationReads.value = _conversationReads.value + (key to now)
     }
 
-    private fun isViewingChatWith(senderId: String): Boolean {
+    private fun isViewingChatWith(senderId: String, trekId: String): Boolean {
         val active = activeChatPeerId ?: return false
+        if (normalizeTrekScope(activeChatTrekId) != normalizeTrekScope(trekId)) return false
         val peers = peerManager.getAllPeers() + _knownPeers.value
         return PeerIdentity.normalize(PeerIdentity.resolve(active, peers)) ==
             PeerIdentity.normalize(PeerIdentity.resolve(senderId, peers))
@@ -1546,9 +2534,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun notifyIncomingChat(msg: Message) {
         if (msg.isOutgoing) return
         val viewingBroadcast = msg.isBroadcast &&
+            normalizeTrekScope(activeChatTrekId) == normalizeTrekScope(msg.trekId) &&
             PeerIdentity.normalize(activeChatPeerId ?: "") ==
             PeerIdentity.normalize(Message.BROADCAST_DESTINATION)
-        if (viewingBroadcast || isViewingChatWith(msg.senderId)) return
+        if (viewingBroadcast || isViewingChatWith(msg.senderId, msg.trekId)) return
         try {
             val app = getApplication<Application>()
             val senderLabel = msg.senderName.ifBlank { msg.senderId }
@@ -1568,14 +2557,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val mutFlag = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
                 android.app.PendingIntent.FLAG_IMMUTABLE else 0
+            val chatScope = normalizeTrekScope(msg.trekId)
             val openChat = android.app.PendingIntent.getActivity(
                 app,
-                ("chat" + msg.senderId.trim()).hashCode(),
+                ("chat|$chatScope|" + msg.senderId.trim()).hashCode(),
                 android.content.Intent(app, com.example.mini_project.MainActivity::class.java)
                     .setAction("com.example.mini_project.CHAT_OPEN")
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
                     .putExtra(EXTRA_SOS_ACTION, SOS_ACTION_CHAT_OPEN)
-                    .putExtra(EXTRA_CHAT_PEER_ID, msg.senderId.trim()),
+                    .putExtra(EXTRA_CHAT_PEER_ID, msg.senderId.trim())
+                    .putExtra(EXTRA_SOS_TREK_ID, chatScope),
                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or mutFlag
             )
             val notification = androidx.core.app.NotificationCompat.Builder(app, channelId)
@@ -1595,17 +2586,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ) == android.content.pm.PackageManager.PERMISSION_GRANTED
             if (canNotify) {
                 androidx.core.app.NotificationManagerCompat.from(app)
-                    .notify(msg.senderId.trim().hashCode(), notification)
+                    .notify(chatNotificationId(msg.senderId, msg.trekId), notification)
             }
         } catch (e: Exception) {
             android.util.Log.w("MainViewModel", "[CHAT] notify failed: ${e.message}")
         }
     }
 
-    fun cancelChatNotification(peerId: String) {
+    fun cancelChatNotification(peerId: String, trekId: String? = null) {
         try {
             androidx.core.app.NotificationManagerCompat.from(getApplication())
-                .cancel(peerId.trim().hashCode())
+                .cancel(chatNotificationId(peerId, trekId))
         } catch (e: Exception) {}
     }
 
@@ -1642,12 +2633,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Handle a notification tap / action button. Called from MainActivity for
      * both cold-start and onNewIntent (singleTop) deliveries.
      */
-    fun handleSosNotificationAction(action: String?, alertId: String?, senderId: String?) {
+    fun handleSosNotificationAction(
+        action: String?,
+        alertId: String?,
+        senderId: String?,
+        trekId: String? = null
+    ) {
+        val chatScope = normalizeTrekScope(trekId ?: userPreferences.getActiveTrekId())
+        if (action == "TREK_DASHBOARD") {
+            _sosNavEvent.tryEmit("trek_dashboard")
+            return
+        }
         if (action == SOS_ACTION_CHAT_OPEN) {
             // senderId carries the chat peer for CHAT_OPEN intents.
             if (!senderId.isNullOrBlank()) {
-                cancelChatNotification(senderId)
-                _sosNavEvent.tryEmit("chat/${senderId.trim()}")
+                cancelChatNotification(senderId, chatScope)
+                _sosNavEvent.tryEmit("chat/$chatScope/${senderId.trim()}")
             }
             return
         }
@@ -1660,8 +2661,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (!alertId.isNullOrBlank()) cancelSosNotification(alertId)
                 stopSosAlarmSoundOnly()
                 if (!senderId.isNullOrBlank()) {
-                    sendTextMessage(senderId.trim(), "I'm coming to help — stay where you are!")
-                    _sosNavEvent.tryEmit("chat/${senderId.trim()}")
+                    sendTextMessage(
+                        senderId.trim(),
+                        "I'm coming to help — stay where you are!",
+                        chatScope
+                    )
+                    _sosNavEvent.tryEmit("chat/$chatScope/${senderId.trim()}")
                 } else {
                     _sosNavEvent.tryEmit("sos")
                 }
@@ -1719,16 +2724,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         .putExtra(EXTRA_SOS_ACTION, action)
                         .putExtra(EXTRA_SOS_ALERT_ID, alert.alertId)
                         .putExtra(EXTRA_SOS_SENDER_ID, alert.senderId)
+                        .putExtra(EXTRA_SOS_TREK_ID, normalizeTrekScope(alert.trekId))
                     return android.app.PendingIntent.getActivity(
                         app, requestCode, i,
                         android.app.PendingIntent.FLAG_UPDATE_CURRENT or mutFlag
                     )
                 }
+                val activeTrek = userPreferences.getActiveTrekId()
+                val isEscalated = alert.trekId == Message.GENERAL_TREK_ID ||
+                    (!activeTrek.isNullOrBlank() && !alert.trekId.equals(activeTrek, ignoreCase = true))
+                val title = if (isEscalated) {
+                    "⚠️ ESCALATED EMERGENCY from $senderLabel"
+                } else {
+                    "🚨 TREK SOS from $senderLabel"
+                }
+                val bodyText = if (isEscalated && alert.trekId != Message.GENERAL_TREK_ID) {
+                    "[Origin: ${alert.trekId}] ${alert.messageText}"
+                } else {
+                    alert.messageText
+                }
                 val notification = androidx.core.app.NotificationCompat.Builder(app, channelId)
                     .setSmallIcon(com.example.mini_project.R.mipmap.ic_launcher)
-                    .setContentTitle("SOS from $senderLabel")
-                    .setContentText(alert.messageText)
-                    .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(alert.messageText))
+                    .setContentTitle(title)
+                    .setContentText(bodyText)
+                    .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(bodyText))
                     .setPriority(androidx.core.app.NotificationCompat.PRIORITY_MAX)
                     .setCategory(androidx.core.app.NotificationCompat.CATEGORY_ALARM)
                     .setAutoCancel(true)

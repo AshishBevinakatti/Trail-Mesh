@@ -3,17 +3,23 @@ package com.example.mini_project.data.repository
 import com.example.mini_project.data.database.TrailMeshDatabase
 import com.example.mini_project.data.database.entity.AcknowledgementEntity
 import com.example.mini_project.data.database.entity.ImageTransferEntity
+import com.example.mini_project.data.database.entity.MemberEventEntity
 import com.example.mini_project.data.database.entity.MessageEntity
 import com.example.mini_project.data.database.entity.PeerEntity
 import com.example.mini_project.data.database.entity.RouteEntity
+import com.example.mini_project.data.database.entity.SosAckEntity
+import com.example.mini_project.data.database.entity.SosIncidentEntity
 import com.example.mini_project.data.database.entity.TrekEntity
 import com.example.mini_project.domain.model.Acknowledgement
 import com.example.mini_project.domain.model.ConnectionState
 import com.example.mini_project.domain.model.ImageTransfer
+import com.example.mini_project.domain.model.MemberEvent
 import com.example.mini_project.domain.model.Message
 import com.example.mini_project.domain.model.MessageStatus
 import com.example.mini_project.domain.model.Peer
 import com.example.mini_project.domain.model.Route
+import com.example.mini_project.domain.model.SosAcknowledgement
+import com.example.mini_project.domain.model.SosIncident
 import com.example.mini_project.domain.model.TransferStatus
 import com.example.mini_project.domain.model.Trek
 
@@ -28,6 +34,34 @@ class TrekRepository(private val database: TrailMeshDatabase) {
 
     fun getAllTreks(): List<Trek> {
         return database.trekDao.getAllTreks().map { it.toDomain() }
+    }
+
+    /** Active, non-archived treks, newest first. */
+    fun getActiveTreks(): List<Trek> = getAllTreks().filter { it.isActive }
+
+    /** Archived/left treks remain readable and can be reopened. */
+    fun getArchivedTreks(): List<Trek> = getAllTreks().filter { !it.isActive }
+
+    fun archiveTrek(trekId: String, status: String = "ARCHIVED"): Boolean {
+        val current = getTrek(trekId) ?: return false
+        saveTrek(current.copy(status = status, archived = true))
+        return true
+    }
+
+    fun markLeft(trekId: String): Boolean = archiveTrek(trekId, status = "LEFT")
+
+    fun reopenTrek(trekId: String): Trek? {
+        val current = getTrek(trekId) ?: return null
+        val reopened = current.copy(status = "ACTIVE", archived = false)
+        saveTrek(reopened)
+        return reopened
+    }
+
+    fun renameTrek(trekId: String, name: String): Trek? {
+        val current = getTrek(trekId) ?: return null
+        val updated = current.copy(trekName = name.trim())
+        saveTrek(updated)
+        return updated
     }
 }
 
@@ -72,6 +106,18 @@ open class MessageRepository(private val database: TrailMeshDatabase? = null) {
 
     open fun getConversation(peerId: String, localNodeId: String): List<Message> {
         return database?.messageDao?.getMessagesForConversation(peerId, localNodeId)?.map { it.toDomain() } ?: emptyList()
+    }
+
+    /** Trek-scoped chat history. Blank/general maps to DEFAULT_TREK. */
+    open fun getTrekConversation(
+        trekId: String,
+        peerId: String,
+        localNodeId: String
+    ): List<Message> {
+        return database?.messageDao
+            ?.getMessagesForTrekConversation(trekId, peerId, localNodeId)
+            ?.map { it.toDomain() }
+            ?: emptyList()
     }
 
     open fun getQueuedMessages(): List<Message> {
@@ -208,3 +254,50 @@ class ImageTransferRepository(private val database: TrailMeshDatabase? = null) {
     )
 }
 
+
+class SosRepository(private val database: TrailMeshDatabase) {
+    fun saveIncident(incident: SosIncident) {
+        database.sosIncidentDao.insertOrUpdate(SosIncidentEntity.fromDomain(incident))
+    }
+
+    fun getIncident(sosId: String): SosIncident? =
+        database.sosIncidentDao.getIncident(sosId)?.toDomain()
+
+    fun getOpenIncidents(): List<SosIncident> =
+        database.sosIncidentDao.getOpenIncidents().map { it.toDomain() }
+
+    fun getIncidentsForTrek(trekId: String): List<SosIncident> =
+        database.sosIncidentDao.getIncidentsForTrek(trekId).map { it.toDomain() }
+
+    /** Returns false when this (sosId, responder, type) was already stored. */
+    fun saveAcknowledgement(ack: SosAcknowledgement): Boolean =
+        database.sosIncidentDao.insertAck(SosAckEntity.fromDomain(ack))
+
+    fun getAcknowledgements(sosId: String): List<SosAcknowledgement> =
+        database.sosIncidentDao.getAcks(sosId).map { it.toDomain() }
+
+    fun getExplicitAckCount(sosId: String): Int =
+        database.sosIncidentDao.getExplicitAckCount(sosId)
+}
+
+class MemberEventRepository(private val database: TrailMeshDatabase) {
+    /** Deduplicated by deterministic eventId. */
+    fun saveEvent(event: MemberEvent): Boolean =
+        database.memberEventDao.insert(MemberEventEntity.fromDomain(event))
+
+    fun getEvent(eventId: String): MemberEvent? =
+        database.memberEventDao.getEvent(eventId)?.toDomain()
+
+    fun getEventsForTrek(trekId: String): List<MemberEvent> =
+        database.memberEventDao.getEventsForTrek(trekId).map { it.toDomain() }
+
+    fun getAllEvents(): List<MemberEvent> =
+        database.memberEventDao.getAllEvents().map { it.toDomain() }
+
+    fun getOpenDisconnectEvent(trekId: String, actorId: String): MemberEvent? =
+        database.memberEventDao.getOpenDisconnectEvent(trekId, actorId)?.toDomain()
+
+    fun resolveDisconnectEvents(trekId: String, actorId: String, timestamp: Long) {
+        database.memberEventDao.resolveDisconnectEvents(trekId, actorId, timestamp)
+    }
+}

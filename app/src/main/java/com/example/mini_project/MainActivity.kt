@@ -65,7 +65,8 @@ class MainActivity : ComponentActivity() {
         viewModel.handleSosNotificationAction(
             action,
             intent.getStringExtra(MainViewModel.EXTRA_SOS_ALERT_ID),
-            peerId
+            peerId,
+            intent.getStringExtra(MainViewModel.EXTRA_SOS_TREK_ID)
         )
     }
 
@@ -116,6 +117,8 @@ fun MainAppScreen(
                     navController.navigate(Screen.Sos.route) { launchSingleTop = true }
                 } else if (route.startsWith("chat/")) {
                     navController.navigate(route) { launchSingleTop = true }
+                } else if (route == "trek_dashboard" || route == Screen.TrekDashboard.route) {
+                    navController.navigate(Screen.TrekDashboard.route) { launchSingleTop = true }
                 }
             } catch (e: Exception) {
                 android.util.Log.w("MainApp", "SOS nav failed for $route: ${e.message}")

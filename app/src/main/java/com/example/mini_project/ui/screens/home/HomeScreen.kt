@@ -74,6 +74,7 @@ fun HomeScreen(
     onTriggerSos: () -> Unit,
     onOpenTrekDashboard: () -> Unit,
     onOpenChats: () -> Unit,
+    onOpenMyTreks: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onOpenProfile: () -> Unit = {}
 ) {
@@ -84,7 +85,7 @@ fun HomeScreen(
     val peers by viewModel.peers.collectAsState()
     val isScanning by viewModel.isScanning.collectAsState()
     val isBluetoothEnabled by viewModel.isBluetoothEnabled.collectAsState()
-    val conversations by viewModel.conversations.collectAsState()
+    val conversations by viewModel.generalConversations.collectAsState()
     val unreadCount = conversations.sumOf { it.unreadCount }
 
     val enableBtLauncher = rememberLauncherForActivityResult(
@@ -330,6 +331,31 @@ fun HomeScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Join Trek", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TrailMeshColors.NatureGreenPrimary)
                         }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenMyTreks)
+                            .padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Groups,
+                            contentDescription = null,
+                            tint = TrailMeshColors.NatureGreenPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "My Treks",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TrailMeshColors.NatureGreenPrimary
+                        )
                     }
                 }
             }

@@ -72,12 +72,13 @@ private enum class ChatFilter(val label: String) {
 fun ChatsScreen(
     viewModel: MainViewModel,
     onBackClick: () -> Unit = {},
-    onOpenChat: (String) -> Unit
+    onOpenChat: (String, String) -> Unit
 ) {
     val conversations by viewModel.conversations.collectAsState()
     val allPeers by viewModel.allPeers.collectAsState()
     val livePeers by viewModel.peers.collectAsState()
     val activeTrekId by viewModel.userPreferences.activeTrekIdFlow.collectAsState()
+    val activeScope = activeTrekId?.let { viewModel.normalizeTrekScope(it) }
 
     var selectedFilter by remember { mutableStateOf(ChatFilter.ALL) }
     var searchQuery by remember { mutableStateOf("") }
@@ -87,11 +88,12 @@ fun ChatsScreen(
     val filtered = conversations.filter { conversation ->
         val matchesSearch = searchQuery.isBlank() ||
             conversation.displayName.contains(searchQuery, ignoreCase = true) ||
-            conversation.peerId.contains(searchQuery, ignoreCase = true)
+            conversation.peerId.contains(searchQuery, ignoreCase = true) ||
+            conversation.trekId.contains(searchQuery, ignoreCase = true)
         val matchesFilter = when (selectedFilter) {
             ChatFilter.ALL -> true
-            ChatFilter.CURRENT_TREK -> activeTrekId != null &&
-                conversation.trekIds.contains(activeTrekId)
+            ChatFilter.CURRENT_TREK -> activeScope != null &&
+                conversation.trekId.equals(activeScope, ignoreCase = true)
             ChatFilter.UNREAD -> conversation.unreadCount > 0
         }
         matchesSearch && matchesFilter
@@ -168,10 +170,11 @@ fun ChatsScreen(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(filtered, key = { it.peerId }) { conversation ->
+                    items(filtered, key = { it.conversationId }) { conversation ->
                         ConversationCard(
                             conversation = conversation,
-                            onClick = { onOpenChat(conversation.peerId) }
+                            activeTrekId = activeScope,
+                            onClick = { onOpenChat(conversation.peerId, conversation.trekId) }
                         )
                     }
                 }
@@ -187,7 +190,10 @@ fun ChatsScreen(
             onDismiss = { showNewChat = false },
             onSelect = { peerId ->
                 showNewChat = false
-                onOpenChat(peerId)
+                onOpenChat(
+                    peerId,
+                    activeScope ?: Message.GENERAL_TREK_ID
+                )
             }
         )
     }
@@ -196,6 +202,7 @@ fun ChatsScreen(
 @Composable
 private fun ConversationCard(
     conversation: Conversation,
+    activeTrekId: String?,
     onClick: () -> Unit
 ) {
     val timeFormat = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
@@ -317,7 +324,18 @@ private fun ConversationCard(
 
                 Spacer(modifier = Modifier.height(3.dp))
                 Text(
-                    text = if (conversation.isOnline) "Nearby" else "Offline • history saved",
+                    text = buildString {
+                        append(
+                            if (Message.isGeneralTrek(conversation.trekId)) "General"
+                            else if (conversation.trekId.equals(activeTrekId, ignoreCase = true)) {
+                                "Current trek"
+                            } else {
+                                conversation.trekId
+                            }
+                        )
+                        append(" • ")
+                        append(if (conversation.isOnline) "Nearby" else "Offline history")
+                    },
                     fontSize = 10.sp,
                     color = statusColor
                 )

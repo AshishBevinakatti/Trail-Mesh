@@ -255,7 +255,11 @@ fun MessageDetailsScreen(
 
                             Button(
                                 onClick = {
-                                    viewModel.sendTextMessage(message.destinationId, message.payload)
+                                    viewModel.sendTextMessage(
+                                        message.destinationId,
+                                        message.payload,
+                                        message.trekId
+                                    )
                                 },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = TrailMeshColors.CreamPrimary,

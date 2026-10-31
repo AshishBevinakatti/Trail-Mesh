@@ -20,6 +20,12 @@ data class Message(
         const val BROADCAST_DESTINATION = "BROADCAST"
         const val DEFAULT_TTL = 8
         const val MAX_RETRIES = 5
+
+        /** Chat history that is not owned by a trek lives in this namespace. */
+        const val GENERAL_TREK_ID = "DEFAULT_TREK"
+
+        fun isGeneralTrek(trekId: String?): Boolean =
+            trekId.isNullOrBlank() || trekId.equals(GENERAL_TREK_ID, ignoreCase = true)
     }
 
     val isBroadcast: Boolean

@@ -251,10 +251,14 @@ fun JoinTrekScreen(
                         val trekName = if (discoveredTrek != null && discoveredTrek.trekId.equals(trekIdInput.trim(), ignoreCase = true)) {
                             "${discoveredTrek.displayName}'s Trek"
                         } else {
-                            "Trek ${trekIdInput.trim()}"
+                            null
                         }
-                        viewModel.joinTrek(trekIdInput.trim().uppercase(), trekName, null)
-                        onTrekJoined()
+                        val error = viewModel.joinTrek(trekIdInput.trim(), trekName)
+                        if (error != null) {
+                            errorMessage = error
+                        } else {
+                            onTrekJoined()
+                        }
                     }
                 },
                 colors = ButtonDefaults.buttonColors(

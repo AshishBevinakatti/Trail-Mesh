@@ -109,7 +109,7 @@ class ConversationBuilderUnitTest {
         )
 
         assertEquals(1, result.size)
-        assertEquals("📷 Photo", result[0].lastMessage)
+        assertEquals("Photo", result[0].lastMessage)
         assertEquals(1, result[0].unreadCount)
         assertEquals(2_000L, result[0].lastTimestamp)
     }
@@ -139,6 +139,31 @@ class ConversationBuilderUnitTest {
 
         assertEquals(2, readBeforeAll.unreadCount)
         assertEquals(1, readThroughOld.unreadCount)
+    }
+
+    @Test
+    fun groupByTrekKeepsSamePeerConversationsSeparate() {
+        val alice = peer("TM-ALICE", "Alice")
+        val messages = listOf(
+            message("1", "TM-ALICE", "TM-ME", "general hello", outgoing = false, createdAt = 1_000)
+                .copy(trekId = Message.GENERAL_TREK_ID),
+            message("2", "TM-ALICE", "TM-ME", "trek hello", outgoing = false, createdAt = 2_000)
+                .copy(trekId = "TRK-2")
+        )
+
+        val result = ConversationBuilder.build(
+            messages = messages,
+            peers = listOf(alice),
+            onlinePeerIds = emptySet(),
+            localNodeId = "TM-ME",
+            readMarkers = emptyMap(),
+            groupByTrek = true
+        )
+
+        assertEquals(2, result.size)
+        assertEquals(listOf("TRK-2", Message.GENERAL_TREK_ID), result.map { it.trekId })
+        assertTrue(result.all { it.peerId == "TM-ALICE" })
+        assertTrue(result[0].conversationId != result[1].conversationId)
     }
 
     @Test

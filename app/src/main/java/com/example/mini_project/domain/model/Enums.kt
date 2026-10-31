@@ -19,7 +19,43 @@ enum class MessageType {
     ROUTE_REQUEST,
     ROUTE_RESPONSE,
     HEARTBEAT,
-    GOODBYE
+    GOODBYE,
+    // Append-only. PacketSerializer writes enum ordinals, so these must never
+    // be reordered or inserted before GOODBYE.
+    SOS_ACK,
+    SOS_CONTROL,
+    MEMBER_EVENT,
+    EMERGENCY_BROADCAST
+}
+
+/** Trek-scoped presence presented on the dashboard. */
+enum class MemberStatus {
+    ONLINE,
+    RELAYED,
+    SUSPECTED_DISCONNECTED,
+    DISCONNECTED,
+    LEFT_TREK
+}
+
+enum class MemberEventType {
+    DISCONNECTED,
+    RECONNECTED,
+    LEFT_TREK
+}
+
+enum class SosStatus {
+    ACTIVE,
+    ESCALATED,
+    RESOLVED,
+    CANCELLED
+}
+
+/** Only an explicit human response is recorded as an acknowledgement. */
+enum class SosAckType {
+    ACKNOWLEDGED,
+    COMING,
+    WITH_PERSON,
+    SERVICES_CONTACTED
 }
 
 enum class PacketPriority(val level: Int) {

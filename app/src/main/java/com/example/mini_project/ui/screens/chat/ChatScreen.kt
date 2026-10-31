@@ -89,6 +89,7 @@ import java.util.Locale
 fun ChatScreen(
     viewModel: MainViewModel,
     peerId: String,
+    trekId: String? = null,
     onBackClick: () -> Unit = {},
     onViewRoute: () -> Unit,
     onOpenImageTransfer: () -> Unit = {}
@@ -97,6 +98,7 @@ fun ChatScreen(
     val livePeers by viewModel.peers.collectAsState()
     val allPeers by viewModel.allPeers.collectAsState()
     val allMessages by viewModel.messages.collectAsState()
+    val chatScope = viewModel.normalizeTrekScope(trekId)
     val trimmedTargetId = peerId.trim()
     val isBroadcastChat = trimmedTargetId.equals(Message.BROADCAST_DESTINATION, ignoreCase = true)
     val resolvedTargetId = PeerIdentity.resolve(trimmedTargetId, allPeers)
@@ -133,10 +135,16 @@ fun ChatScreen(
         allPeers,
         targetKeys,
         targetAddresses,
-        isBroadcastChat
+        isBroadcastChat,
+        chatScope
     ) {
         allMessages.filter { msg ->
-            if (isBroadcastChat) {
+            val sameScope = if (Message.isGeneralTrek(chatScope)) {
+                Message.isGeneralTrek(msg.trekId)
+            } else {
+                msg.trekId.equals(chatScope, ignoreCase = true)
+            }
+            sameScope && if (isBroadcastChat) {
                 msg.isBroadcast
             } else {
                 (msg.isOutgoing && matchesTarget(msg.destinationId)) ||
@@ -176,8 +184,8 @@ fun ChatScreen(
 
     // Mark this chat as viewed: incoming messages skip their notification
     // while open, and any pending one for this peer is cleared on entry.
-    androidx.compose.runtime.DisposableEffect(targetPeerId) {
-        viewModel.setActiveChat(targetPeerId)
+    androidx.compose.runtime.DisposableEffect(targetPeerId, chatScope) {
+        viewModel.setActiveChat(targetPeerId, chatScope)
         onDispose { viewModel.setActiveChat(null) }
     }
 
@@ -192,7 +200,7 @@ fun ChatScreen(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         uri?.let {
-            viewModel.sendImageFromUri(targetPeerId, it, selectedQuality)
+            viewModel.sendImageFromUri(targetPeerId, it, selectedQuality, chatScope)
             onOpenImageTransfer()
         }
     }
@@ -203,7 +211,7 @@ fun ChatScreen(
         val file = pendingCameraFile
         pendingCameraFile = null
         if (success && file != null) {
-            viewModel.sendImageFromFile(targetPeerId, file.absolutePath, selectedQuality)
+            viewModel.sendImageFromFile(targetPeerId, file.absolutePath, selectedQuality, chatScope)
             onOpenImageTransfer()
         } else {
             try { file?.delete() } catch (e: Exception) { /* temp cleanup */ }
@@ -300,7 +308,7 @@ fun ChatScreen(
         if (chatMessages.isNotEmpty()) {
             // Opening the screen and receiving a new bubble while it is open
             // both advance the persistent read marker.
-            viewModel.markConversationRead(targetPeerId)
+            viewModel.markConversationRead(targetPeerId, chatScope)
             listState.animateScrollToItem(chatMessages.size - 1)
         }
     }
@@ -492,7 +500,7 @@ fun ChatScreen(
             IconButton(
                 onClick = {
                     if (textInput.isNotBlank()) {
-                        viewModel.sendTextMessage(targetPeerId, textInput)
+                        viewModel.sendTextMessage(targetPeerId, textInput, chatScope)
                         textInput = ""
                     }
                 },

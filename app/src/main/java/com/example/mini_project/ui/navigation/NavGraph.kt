@@ -27,6 +27,7 @@ import com.example.mini_project.ui.screens.topology.TopologyScreen
 import com.example.mini_project.ui.screens.transfer.ImageTransferScreen
 import com.example.mini_project.ui.screens.trek.CreateTrekScreen
 import com.example.mini_project.ui.screens.trek.JoinTrekScreen
+import com.example.mini_project.ui.screens.trek.MyTreksScreen
 import com.example.mini_project.ui.screens.trek.TrekDashboardScreen
 import com.example.mini_project.updates.UpdateViewModel
 
@@ -76,8 +77,24 @@ fun AppNavGraph(
                 onTriggerSos = { navController.navigate(Screen.Sos.route) },
                 onOpenTrekDashboard = { navController.navigate(Screen.TrekDashboard.route) },
                 onOpenChats = { navController.navigate(Screen.Chats.route) },
+                onOpenMyTreks = { navController.navigate(Screen.MyTreks.route) },
                 onOpenSettings = { navController.navigate(Screen.Settings.route) },
                 onOpenProfile = { navController.navigate(Screen.Profile.route) }
+            )
+        }
+
+        // All treks: switch between active groups or reopen an archived one.
+        composable(Screen.MyTreks.route) {
+            MyTreksScreen(
+                viewModel = viewModel,
+                onBackClick = { navController.popBackStack() },
+                onCreateTrek = { navController.navigate(Screen.CreateTrek.route) },
+                onJoinTrek = { navController.navigate(Screen.JoinTrek.route) },
+                onTrekSelected = {
+                    navController.navigate(Screen.TrekDashboard.route) {
+                        launchSingleTop = true
+                    }
+                }
             )
         }
 
@@ -110,14 +127,22 @@ fun AppNavGraph(
             TrekDashboardScreen(
                 viewModel = viewModel,
                 onChatWithPeer = { peerId ->
-                    navController.navigate(Screen.Chat.createRoute(peerId))
+                    navController.navigate(
+                        Screen.Chat.createRoute(
+                            peerId,
+                            viewModel.userPreferences.getActiveTrekId()
+                        )
+                    )
                 },
                 onViewRouteToPeer = { peerId ->
-                    navController.navigate(Screen.RouteToFriend.route)
+                    navController.navigate(Screen.RouteToFriend.createRoute(peerId))
                 },
                 onOpenTopology = { navController.navigate(Screen.Topology.route) },
                 onLeaveTrek = {
                     navController.popBackStack(Screen.Home.route, inclusive = false)
+                },
+                onTriggerSos = {
+                    navController.navigate(Screen.Sos.route)
                 }
             )
         }
@@ -128,7 +153,12 @@ fun AppNavGraph(
                 viewModel = viewModel,
                 onBackClick = { navController.popBackStack() },
                 onChatWithPeer = { peerId ->
-                    navController.navigate(Screen.Chat.createRoute(peerId))
+                    navController.navigate(
+                        Screen.Chat.createRoute(
+                            peerId,
+                            viewModel.userPreferences.getActiveTrekId()
+                        )
+                    )
                 },
                 onViewRouteToPeer = { peerId ->
                     navController.navigate(Screen.RouteToFriend.route)
@@ -152,36 +182,50 @@ fun AppNavGraph(
             ChatsScreen(
                 viewModel = viewModel,
                 onBackClick = { navController.popBackStack() },
-                onOpenChat = { peerId ->
-                    navController.navigate(Screen.Chat.createRoute(peerId))
+                onOpenChat = { peerId, trekId ->
+                    navController.navigate(Screen.Chat.createRoute(peerId, trekId))
                 }
             )
         }
 
-        // Screen 8: Chat / Messaging
+        // Screen 8: Chat / Messaging (scoped to one trek)
         composable(
             route = Screen.Chat.route,
-            arguments = listOf(navArgument("peerId") { type = NavType.StringType })
+            arguments = listOf(
+                navArgument("trekId") { type = NavType.StringType },
+                navArgument("peerId") { type = NavType.StringType }
+            )
         ) { backStackEntry ->
             val peerId = backStackEntry.arguments?.getString("peerId") ?: ""
+            val trekId = backStackEntry.arguments?.getString("trekId")
             ChatScreen(
                 viewModel = viewModel,
                 peerId = peerId,
+                trekId = trekId,
                 onBackClick = { navController.popBackStack() },
                 onViewRoute = { navController.navigate(Screen.RouteToFriend.route) },
-                onOpenImageTransfer = { navController.navigate(Screen.ImageTransfer.createRoute(peerId)) }
+                onOpenImageTransfer = {
+                    navController.navigate(
+                        Screen.ImageTransfer.createRoute(peerId, trekId)
+                    )
+                }
             )
         }
 
         // Screen 9: Image Transfer
         composable(
             route = Screen.ImageTransfer.route,
-            arguments = listOf(navArgument("peerId") { type = NavType.StringType })
+            arguments = listOf(
+                navArgument("trekId") { type = NavType.StringType },
+                navArgument("peerId") { type = NavType.StringType }
+            )
         ) { backStackEntry ->
             val peerId = backStackEntry.arguments?.getString("peerId") ?: ""
+            val trekId = backStackEntry.arguments?.getString("trekId")
             ImageTransferScreen(
                 viewModel = viewModel,
                 peerId = peerId,
+                trekId = trekId,
                 onBackClick = { navController.popBackStack() }
             )
         }
@@ -190,17 +234,36 @@ fun AppNavGraph(
         composable(Screen.Sos.route) {
             SosScreen(
                 viewModel = viewModel,
-                onBackClick = { navController.popBackStack() }
+                onBackClick = { navController.popBackStack() },
+                onViewRoute = { peerId ->
+                    navController.navigate(Screen.RouteToFriend.createRoute(peerId))
+                }
             )
         }
 
         // Screen 11: Route to Friend
-        composable(Screen.RouteToFriend.route) {
+        composable(
+            route = Screen.RouteToFriend.route,
+            arguments = listOf(
+                navArgument("peerId") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                }
+            )
+        ) { backStackEntry ->
+            val peerId = backStackEntry.arguments?.getString("peerId")
             RouteToFriendScreen(
                 viewModel = viewModel,
+                initialPeerId = peerId,
                 onBackClick = { navController.popBackStack() },
-                onStartChat = { peerId ->
-                    navController.navigate(Screen.Chat.createRoute(peerId))
+                onStartChat = { targetPeerId ->
+                    navController.navigate(
+                        Screen.Chat.createRoute(
+                            targetPeerId,
+                            viewModel.userPreferences.getActiveTrekId()
+                        )
+                    )
                 },
                 onViewOnMap = {
                     navController.navigate(Screen.Topology.route)

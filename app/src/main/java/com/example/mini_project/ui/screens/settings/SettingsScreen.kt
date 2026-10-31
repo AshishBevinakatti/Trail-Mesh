@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.SdStorage
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -49,6 +50,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.mini_project.domain.model.SosIncident
 import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.components.TrailMeshTopBar
 import com.example.mini_project.ui.theme.TrailMeshColors
@@ -67,6 +69,7 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val isBluetoothEnabled by viewModel.isBluetoothEnabled.collectAsState()
+    val sosAckTimeoutMs by viewModel.userPreferences.sosAckTimeoutFlow.collectAsState()
     val installedVersion by updateViewModel.installedVersion.collectAsState()
     val updateState by updateViewModel.state.collectAsState()
 
@@ -158,6 +161,26 @@ fun SettingsScreen(
                     iconTint = TrailMeshColors.SunriseAmber,
                     title = "Notifications",
                     onClick = onOpenNotifications
+                )
+            }
+
+            // SOS escalation timeout: tap to cycle 30s / 60s / 2min / 3min.
+            item {
+                SettingsCardRow(
+                    icon = Icons.Default.Warning,
+                    iconBg = TrailMeshColors.EmergencyBg,
+                    iconTint = TrailMeshColors.EmergencyRed,
+                    title = "SOS ACK timeout",
+                    subtitleValue = "${sosAckTimeoutMs / 1000}s",
+                    onClick = {
+                        val next = when (sosAckTimeoutMs) {
+                            SosIncident.MIN_ACK_TIMEOUT_MS -> 60_000L
+                            60_000L -> SosIncident.DEFAULT_ACK_TIMEOUT_MS
+                            SosIncident.DEFAULT_ACK_TIMEOUT_MS -> SosIncident.MAX_ACK_TIMEOUT_MS
+                            else -> SosIncident.MIN_ACK_TIMEOUT_MS
+                        }
+                        viewModel.userPreferences.setSosAckTimeoutMs(next)
+                    }
                 )
             }
 

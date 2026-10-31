@@ -1,5 +1,6 @@
 package com.example.mini_project.ui.screens.trek
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,11 +20,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Terrain
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -42,14 +46,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.mini_project.domain.model.Peer
+import com.example.mini_project.domain.conversation.ConversationBuilder
+import com.example.mini_project.domain.model.MemberEventType
+import com.example.mini_project.domain.model.MemberPresence
+import com.example.mini_project.domain.model.MemberStatus
 import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.components.TrailMeshTopBar
 import com.example.mini_project.ui.theme.TrailMeshColors
 import com.example.mini_project.ui.theme.TrailMeshShapes
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun TrekDashboardScreen(
@@ -57,21 +71,45 @@ fun TrekDashboardScreen(
     onChatWithPeer: (String) -> Unit,
     onViewRouteToPeer: (String) -> Unit,
     onOpenTopology: () -> Unit,
-    onLeaveTrek: () -> Unit
+    onLeaveTrek: () -> Unit,
+    onTriggerSos: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+
     val localNodeId by viewModel.userPreferences.nodeIdFlow.collectAsState()
     val localDisplayName by viewModel.userPreferences.displayNameFlow.collectAsState()
     val activeTrekId by viewModel.userPreferences.activeTrekIdFlow.collectAsState()
     val activeTrekName by viewModel.userPreferences.activeTrekNameFlow.collectAsState()
-    val peers by viewModel.peers.collectAsState()
-    val trekMembers: List<Peer> = if (activeTrekId != null) peers.filter { it.trekId == activeTrekId && !viewModel.peerManager.isSelfNode(it.peerId) } else emptyList()
+    val activeTrek by viewModel.activeTrek.collectAsState()
+    val memberPresences by viewModel.memberPresences.collectAsState()
+    val memberEvents by viewModel.memberEvents.collectAsState()
+    val inviteCode = remember(activeTrekId) { viewModel.getTrekInvite(activeTrekId) }
 
-    var selectedTab by remember { mutableStateOf(0) } // 0 = Members, 1 = Invites
+    val allMessages by viewModel.messages.collectAsState()
+    val allPeers by viewModel.allPeers.collectAsState()
+    val livePeers by viewModel.peers.collectAsState()
+    val conversationReads by viewModel.conversationReads.collectAsState()
+
+    val trekConversations = remember(allMessages, allPeers, livePeers, conversationReads, activeTrekId) {
+        if (activeTrekId.isNullOrBlank()) emptyList()
+        else ConversationBuilder.build(
+            messages = allMessages,
+            peers = allPeers,
+            onlinePeerIds = livePeers.map { it.peerId }.toSet(),
+            localNodeId = localNodeId,
+            readMarkers = conversationReads,
+            trekScope = activeTrekId
+        )
+    }
+
+    var selectedTab by remember { mutableStateOf(0) } // 0 = Members, 1 = Chats, 2 = Invites
     var showLeaveDialog by remember { mutableStateOf(false) }
     var showInviteDialog by remember { mutableStateOf(false) }
+    var selectedMemberForDetails by remember { mutableStateOf<MemberPresence?>(null) }
 
     val trekTitle = activeTrekName ?: "No Active Trek"
-    val totalCount = if (activeTrekId != null) (trekMembers.size + 1) else 1
+    val totalCount = if (activeTrekId != null) (memberPresences.size + 1) else 1
 
     if (showLeaveDialog) {
         AlertDialog(
@@ -85,7 +123,7 @@ fun TrekDashboardScreen(
             },
             text = {
                 Text(
-                    text = "Leaving this group will disconnect your mesh routing from these members until you join the group code again.",
+                    text = "Leaving this group will broadcast a departure notification to reachable companions and disconnect your mesh routing from these members until you join again.",
                     fontSize = 13.sp,
                     color = Color(0xFF5A7578)
                 )
@@ -124,7 +162,7 @@ fun TrekDashboardScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (activeTrekId != null) {
                         Text(
-                            text = "Share this Group ID with nearby companions:",
+                            text = "Share this Invite Code with companions:",
                             fontSize = 13.sp,
                             color = Color(0xFF5A7578)
                         )
@@ -133,19 +171,42 @@ fun TrekDashboardScreen(
                                 .fillMaxWidth()
                                 .background(Color.White, RoundedCornerShape(10.dp))
                                 .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(10.dp))
+                                .clickable {
+                                    val code = inviteCode ?: activeTrekId.orEmpty()
+                                    clipboardManager.setText(AnnotatedString(code))
+                                    Toast.makeText(context, "Copied invite code", Toast.LENGTH_SHORT).show()
+                                }
                                 .padding(14.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = activeTrekId ?: "",
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TrailMeshColors.NatureGreenPrimary,
-                                letterSpacing = 2.sp
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = inviteCode ?: activeTrekId.orEmpty(),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TrailMeshColors.NatureGreenPrimary,
+                                    letterSpacing = 0.5.sp,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = "Copy",
+                                    tint = TrailMeshColors.NatureGreenPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                         Text(
-                            text = "They should enter this code in their 'Join Trek' screen.",
+                            text = "Format: TM1|<TREK_ID>|<KEY>. Contains the secure encryption key for offline authenticated communication.",
+                            fontSize = 11.sp,
+                            color = Color(0xFF8A9A9B)
+                        )
+                        Text(
+                            text = "Trek ID: ${activeTrekId.orEmpty()}",
                             fontSize = 11.sp,
                             color = Color(0xFF8A9A9B)
                         )
@@ -169,6 +230,159 @@ fun TrekDashboardScreen(
         )
     }
 
+    if (selectedMemberForDetails != null) {
+        val member = selectedMemberForDetails!!
+        val secondsAgo = member.lastSeen?.let {
+            ((System.currentTimeMillis() - it) / 1000).coerceAtLeast(0)
+        }
+        val (statusText, statusColor) = when (member.status) {
+            MemberStatus.ONLINE -> "Online • Direct Link" to TrailMeshColors.StatusOnline
+            MemberStatus.RELAYED -> "Online • Relayed via Mesh" to TrailMeshColors.StatusRelay
+            MemberStatus.SUSPECTED_DISCONNECTED -> "Away • ${secondsAgo ?: 0}s" to TrailMeshColors.StatusAway
+            MemberStatus.DISCONNECTED -> "Disconnected • ${(secondsAgo ?: 0) / 60}m ago" to TrailMeshColors.StatusOffline
+            MemberStatus.LEFT_TREK -> "Left Trek" to TrailMeshColors.StatusOffline
+        }
+
+        AlertDialog(
+            onDismissRequest = { selectedMemberForDetails = null },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .background(TrailMeshColors.MintSoft, CircleShape)
+                            .border(1.dp, Color(0xFFE2E8F0), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = member.displayName.take(1).uppercase(),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = TrailMeshColors.NatureGreenPrimary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = member.displayName,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = TrailMeshColors.TextDark
+                        )
+                        Text(
+                            text = "Node ID: ${member.peerId}",
+                            fontSize = 12.sp,
+                            color = Color(0xFF8A9A9B)
+                        )
+                    }
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Connectivity:", fontSize = 12.sp, color = Color(0xFF5A7578))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .background(statusColor, CircleShape)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = statusText,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = statusColor
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Routing Path:", fontSize = 12.sp, color = Color(0xFF5A7578))
+                        Text(
+                            text = if (member.isRelayReachable) "Multi-hop Relay" else "Direct BLE Link",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TrailMeshColors.TextDark
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Last Seen:", fontSize = 12.sp, color = Color(0xFF5A7578))
+                        Text(
+                            text = if (secondsAgo != null) {
+                                if (secondsAgo < 60) "${secondsAgo}s ago" else "${secondsAgo / 60}m ago"
+                            } else "Never",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TrailMeshColors.TextDark
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Location:", fontSize = 12.sp, color = Color(0xFF5A7578))
+                        Text(
+                            text = if (member.lastKnownLatitude != null && member.lastKnownLongitude != null) {
+                                "%.4f, %.4f".format(member.lastKnownLatitude, member.lastKnownLongitude)
+                            } else {
+                                "Not shared (BLE only)"
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TrailMeshColors.TextDark
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            val id = member.peerId
+                            selectedMemberForDetails = null
+                            onChatWithPeer(id)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = TrailMeshColors.NatureGreenPrimary)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Chat")
+                    }
+                    Button(
+                        onClick = {
+                            val id = member.peerId
+                            selectedMemberForDetails = null
+                            onViewRouteToPeer(id)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = TrailMeshColors.MountainBlue)
+                    ) {
+                        Icon(Icons.Default.Route, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Route")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { selectedMemberForDetails = null }) {
+                    Text("Close", color = Color(0xFF5A7578))
+                }
+            }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -176,8 +390,15 @@ fun TrekDashboardScreen(
     ) {
         // Top App Bar
         TrailMeshTopBar(
-            title = "Group / Members",
+            title = "Trek Dashboard",
             actions = {
+                IconButton(onClick = onTriggerSos) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = "Emergency SOS",
+                        tint = TrailMeshColors.EmergencyRed
+                    )
+                }
                 IconButton(onClick = { showLeaveDialog = true }) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ExitToApp,
@@ -194,7 +415,7 @@ fun TrekDashboardScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Group Hero Header (Avatar badge + Title + Member count)
+            // Group Hero Header (Avatar badge + Title + Trek ID + SOS Action)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -218,24 +439,63 @@ fun TrekDashboardScreen(
 
                 Spacer(modifier = Modifier.width(14.dp))
 
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = trekTitle,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                        color = TrailMeshColors.TextDark
+                        fontSize = 19.sp,
+                        color = TrailMeshColors.TextDark,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
+                    if (activeTrekId != null) {
+                        Text(
+                            text = "Trek ID: $activeTrekId",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TrailMeshColors.NatureGreenPrimary
+                        )
+                    }
+                    val desc = activeTrek?.description
+                    if (!desc.isNullOrBlank()) {
+                        Text(
+                            text = desc,
+                            fontSize = 11.sp,
+                            color = Color(0xFF5A7578),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Text(
                         text = if (activeTrekId != null) "$totalCount members • Active" else "Solo Trekker • Offline",
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         color = if (activeTrekId != null) TrailMeshColors.NatureGreenPrimary else Color(0xFF8A9A9B),
                         fontWeight = FontWeight.Medium
                     )
                 }
+
+                // Header SOS Trigger
+                Button(
+                    onClick = onTriggerSos,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = TrailMeshColors.EmergencyRed,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("SOS", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
             }
 
-            // Segmented Tabs: Members vs Invites (Matching Screen 5)
+            // Segmented Tabs: 3 Tabs (Members, Chats, Invites)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -255,14 +515,14 @@ fun TrekDashboardScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Members",
-                        fontSize = 13.sp,
+                        text = "Members ($totalCount)",
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (selectedTab == 0) TrailMeshColors.MintDarkText else Color(0xFF5A7578)
                     )
                 }
 
-                // Tab 1: Invites
+                // Tab 1: Chats
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -274,115 +534,371 @@ fun TrekDashboardScreen(
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
+                    val unreadTrek = trekConversations.sumOf { it.unreadCount }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Chats",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selectedTab == 1) TrailMeshColors.MintDarkText else Color(0xFF5A7578)
+                        )
+                        if (unreadTrek > 0) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .background(TrailMeshColors.NatureGreenPrimary, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "$unreadTrek",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Tab 2: Invites
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { selectedTab = 2 }
+                        .background(
+                            if (selectedTab == 2) TrailMeshColors.MintSoft else Color.Transparent,
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
                     Text(
                         text = "Invites",
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (selectedTab == 1) TrailMeshColors.MintDarkText else Color(0xFF5A7578)
+                        color = if (selectedTab == 2) TrailMeshColors.MintDarkText else Color(0xFF5A7578)
                     )
                 }
             }
 
-            if (selectedTab == 0) {
-                // Members List (Screen 5 design)
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Local Node (Ash (You))
-                    item {
-                        MemberCardRow(
-                            name = "$localDisplayName (You)",
-                            roleSubtitle = if (activeTrekId != null) "Group Owner" else "Solo Trekker",
-                            statusText = "Online",
-                            statusColor = TrailMeshColors.StatusOnline,
-                            onClick = {}
-                        )
-                    }
-
-                    if (trekMembers.isEmpty() && activeTrekId != null) {
+            when (selectedTab) {
+                0 -> {
+                    // Members Tab
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        // Local Node (Ash (You))
                         item {
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = TrailMeshShapes.CardMedium,
-                                colors = CardDefaults.cardColors(containerColor = Color.White),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                            MemberCardRow(
+                                name = "$localDisplayName (You)",
+                                roleSubtitle = if (activeTrekId != null) "Group Creator" else "Solo Trekker",
+                                statusText = "Online",
+                                statusColor = TrailMeshColors.StatusOnline,
+                                onClick = {},
+                                onChat = null,
+                                onRoute = null
+                            )
+                        }
+
+                        if (memberPresences.isEmpty() && activeTrekId != null) {
+                            item {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = TrailMeshShapes.CardMedium,
+                                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
                                 ) {
-                                    Text(
-                                        text = "No other members joined yet",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = TrailMeshColors.TextDark
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = "No other members joined yet",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = TrailMeshColors.TextDark
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "Share the trek invite code using the button below so companions can link to your offline mesh.",
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF5A7578),
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Presence is computed from direct beacons + fresh gossip.
+                        items(memberPresences, key = { it.peerId }) { member ->
+                            val secondsAgo = member.lastSeen?.let {
+                                ((System.currentTimeMillis() - it) / 1000).coerceAtLeast(0)
+                            }
+                            val (statusLabel, statusColor) = when (member.status) {
+                                MemberStatus.ONLINE -> "Online" to TrailMeshColors.StatusOnline
+                                MemberStatus.RELAYED -> "Relayed" to TrailMeshColors.StatusRelay
+                                MemberStatus.SUSPECTED_DISCONNECTED ->
+                                    "Away • ${secondsAgo ?: 0}s" to TrailMeshColors.StatusAway
+                                MemberStatus.DISCONNECTED ->
+                                    "Offline • ${(secondsAgo ?: 0) / 60}m" to TrailMeshColors.StatusOffline
+                                MemberStatus.LEFT_TREK -> "Left trek" to TrailMeshColors.StatusOffline
+                            }
+
+                            MemberCardRow(
+                                name = member.displayName,
+                                roleSubtitle = when (member.status) {
+                                    MemberStatus.ONLINE -> "Direct link"
+                                    MemberStatus.RELAYED -> "Relayed via mesh"
+                                    else -> "Mesh member"
+                                },
+                                statusText = statusLabel,
+                                statusColor = statusColor,
+                                onClick = { selectedMemberForDetails = member },
+                                onChat = { onChatWithPeer(member.peerId) },
+                                onRoute = { onViewRouteToPeer(member.peerId) }
+                            )
+                        }
+
+                        if (memberEvents.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "RECENT MEMBER ACTIVITY",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TrailMeshColors.NatureGreenPrimary,
+                                    letterSpacing = 1.sp,
+                                    modifier = Modifier.padding(top = 8.dp)
+                                )
+                            }
+                            items(memberEvents.take(5), key = { it.eventId }) { event ->
+                                val label = when (event.type) {
+                                    MemberEventType.DISCONNECTED -> "Disconnected"
+                                    MemberEventType.RECONNECTED -> "Reconnected"
+                                    MemberEventType.LEFT_TREK -> "Left the trek"
+                                }
+                                val secondsAgo = ((System.currentTimeMillis() - event.timestamp) / 1000)
+                                    .coerceAtLeast(0)
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = TrailMeshShapes.CardMedium,
+                                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        Color(0xFFE2E8F0).copy(alpha = 0.7f)
                                     )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = "Share the trek ID using the Invite button below so companions can link to your mesh.",
-                                        fontSize = 12.sp,
-                                        color = Color(0xFF5A7578),
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = event.actorName.ifBlank { event.actorId },
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = TrailMeshColors.TextDark
+                                            )
+                                            Text(
+                                                text = label,
+                                                fontSize = 11.sp,
+                                                color = Color(0xFF5A7578)
+                                            )
+                                        }
+                                        Text(
+                                            text = if (secondsAgo < 60) "${secondsAgo}s ago"
+                                            else "${secondsAgo / 60}m ago",
+                                            fontSize = 11.sp,
+                                            color = Color(0xFF8A9A9B)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
-
-                    // Other Trek Members from actual peer list
-                    items(trekMembers) { member ->
-                        val secondsAgo = (System.currentTimeMillis() - member.lastSeen) / 1000
-                        // Gossip-fresh far peers are reachable via relay even though
-                        // never directly seen: label by routability, not beacon age.
-                        val (statusLabel, statusColor) = when {
-                            member.isDirectlyConnected -> "Online" to TrailMeshColors.StatusOnline
-                            viewModel.peerManager.isGossipFresh(member.peerId) -> "Relayed" to TrailMeshColors.StatusRelay
-                            secondsAgo < 180L -> "Away • ${secondsAgo / 60} min" to TrailMeshColors.StatusAway
-                            else -> "Offline • ${secondsAgo / 60} min" to TrailMeshColors.StatusOffline
+                }
+                1 -> {
+                    // Trek-Specific Chats Tab
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (trekConversations.isEmpty()) {
+                            item {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = TrailMeshShapes.CardMedium,
+                                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(20.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Chat,
+                                            contentDescription = null,
+                                            tint = TrailMeshColors.NatureGreenPrimary,
+                                            modifier = Modifier.size(36.dp)
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Text(
+                                            text = "No Trek Chats Yet",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            color = TrailMeshColors.TextDark
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "Messages sent within this trek are cryptographically isolated from other treks and general chat. Select a member in the Members tab to begin.",
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF5A7578),
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            items(trekConversations, key = { it.conversationId }) { conv ->
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onChatWithPeer(conv.peerId) },
+                                    shape = TrailMeshShapes.CardMedium,
+                                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(42.dp)
+                                                .background(TrailMeshColors.MintSoft, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = conv.displayName.take(1).uppercase(),
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 16.sp,
+                                                color = TrailMeshColors.NatureGreenPrimary
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = conv.displayName,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 14.sp,
+                                                    color = TrailMeshColors.TextDark,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (conv.lastTimestamp > 0) {
+                                                    val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault())
+                                                        .format(Date(conv.lastTimestamp))
+                                                    Text(
+                                                        text = timeStr,
+                                                        fontSize = 11.sp,
+                                                        color = Color(0xFF8A9A9B)
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = conv.lastMessage.ifBlank { "No messages" },
+                                                fontSize = 12.sp,
+                                                color = Color(0xFF5A7578),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (conv.unreadCount > 0) {
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .background(TrailMeshColors.NatureGreenPrimary, CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "${conv.unreadCount}",
+                                                    color = Color.White,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
-
-                        MemberCardRow(
-                            name = member.displayName,
-                            roleSubtitle = if (member.isDirectlyConnected) "Direct link" else "Relayed",
-                            statusText = statusLabel,
-                            statusColor = statusColor,
-                            onClick = { onChatWithPeer(member.peerId) }
-                        )
                     }
                 }
-            } else {
-                // Invites Tab
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .background(Color.White, TrailMeshShapes.CardLarge)
-                        .border(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f), TrailMeshShapes.CardLarge)
-                        .padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.QrCodeScanner,
-                        contentDescription = null,
-                        tint = TrailMeshColors.NatureGreenPrimary,
-                        modifier = Modifier.size(54.dp)
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        text = if (activeTrekId != null) "Group Invite Code" else "No Active Trek Group",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                        color = TrailMeshColors.TextDark
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = if (activeTrekId != null) activeTrekId ?: "" else "Create a trek to generate an invite code for companions.",
-                        fontSize = if (activeTrekId != null) 22.sp else 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TrailMeshColors.NatureGreenPrimary,
-                        letterSpacing = 2.sp
-                    )
+                2 -> {
+                    // Invites Tab
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .background(Color.White, TrailMeshShapes.CardLarge)
+                            .border(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f), TrailMeshShapes.CardLarge)
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.QrCodeScanner,
+                            contentDescription = null,
+                            tint = TrailMeshColors.NatureGreenPrimary,
+                            modifier = Modifier.size(54.dp)
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = if (activeTrekId != null) "Group Invite Code" else "No Active Trek Group",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = TrailMeshColors.TextDark
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = if (activeTrekId != null) {
+                                inviteCode ?: "Invite unavailable on this device"
+                            } else {
+                                "Create a trek to generate an invite code for companions."
+                            },
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TrailMeshColors.NatureGreenPrimary,
+                            letterSpacing = 0.5.sp,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                        if (activeTrekId != null && inviteCode != null) {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Button(
+                                onClick = {
+                                    clipboardManager.setText(AnnotatedString(inviteCode))
+                                    Toast.makeText(context, "Copied invite code to clipboard", Toast.LENGTH_SHORT).show()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = TrailMeshColors.MintSoft),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = null, tint = TrailMeshColors.MintDarkText, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Copy Code", color = TrailMeshColors.MintDarkText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -422,7 +938,9 @@ private fun MemberCardRow(
     roleSubtitle: String,
     statusText: String,
     statusColor: Color,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onChat: (() -> Unit)? = null,
+    onRoute: (() -> Unit)? = null
 ) {
     Card(
         modifier = Modifier
@@ -468,6 +986,37 @@ private fun MemberCardRow(
                     fontSize = 11.sp,
                     color = Color(0xFF8A9A9B)
                 )
+            }
+
+            // Quick actions if not self
+            if (onChat != null || onRoute != null) {
+                if (onChat != null) {
+                    IconButton(
+                        onClick = onChat,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Chat,
+                            contentDescription = "Chat",
+                            tint = TrailMeshColors.NatureGreenPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                if (onRoute != null) {
+                    IconButton(
+                        onClick = onRoute,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Route,
+                            contentDescription = "Route",
+                            tint = TrailMeshColors.MountainBlue,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(4.dp))
             }
 
             // Status Indicator Pill (Dot + text)

@@ -2,6 +2,9 @@ package com.example.mini_project.data.preferences
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.mini_project.domain.model.SosIncident
+import com.example.mini_project.security.TrekInvites
+import com.example.mini_project.security.TrekKeyStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -9,7 +12,9 @@ import java.util.UUID
 
 class UserPreferences(context: Context) {
 
-    private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val trekKeys = TrekKeyStore(context)
 
     private val _nodeIdFlow = MutableStateFlow(getNodeId())
     val nodeIdFlow: StateFlow<String> = _nodeIdFlow.asStateFlow()
@@ -23,6 +28,9 @@ class UserPreferences(context: Context) {
     private val _activeTrekNameFlow = MutableStateFlow(getActiveTrekName())
     val activeTrekNameFlow: StateFlow<String?> = _activeTrekNameFlow.asStateFlow()
 
+    private val _sosAckTimeoutFlow = MutableStateFlow(getSosAckTimeoutMs())
+    val sosAckTimeoutFlow: StateFlow<Long> = _sosAckTimeoutFlow.asStateFlow()
+
     companion object {
         private const val PREFS_NAME = "trailmesh_prefs"
         private const val KEY_NODE_ID = "key_node_id"
@@ -31,6 +39,7 @@ class UserPreferences(context: Context) {
         private const val KEY_ACTIVE_TREK_NAME = "key_active_trek_name"
         private const val KEY_IS_SOS_ACTIVE = "key_is_sos_active"
         private const val KEY_TREK_PASSKEY = "key_trek_passkey"
+        private const val KEY_SOS_ACK_TIMEOUT = "key_sos_ack_timeout_ms"
     }
 
     fun getNodeId(): String {
@@ -75,17 +84,61 @@ class UserPreferences(context: Context) {
         _activeTrekNameFlow.value = trekName
     }
 
+    /**
+     * Leaving keeps the per-trek key so old trek messages remain readable when
+     * the archived trek is reopened. History is never erased here.
+     */
     fun clearActiveTrek() {
         setActiveTrek(null, null)
-        setTrekPasskey(null)
     }
 
-    fun getTrekPasskey(): String? {
-        return prefs.getString(KEY_TREK_PASSKEY, null)
+    /** Key for the active trek. Kept for legacy call sites. */
+    fun getTrekPasskey(): String? = getTrekPasskey(getActiveTrekId())
+
+    fun getTrekPasskey(trekId: String?): String? {
+        val id = trekId?.trim()?.takeIf { it.isNotBlank() }
+        if (id != null) {
+            trekKeys.getTrekKey(id)?.let { return it }
+        }
+        return migrateLegacyPasskey(id)
     }
 
     fun setTrekPasskey(passkey: String?) {
-        prefs.edit().putString(KEY_TREK_PASSKEY, passkey).apply()
+        setTrekPasskey(passkey, getActiveTrekId())
+    }
+
+    fun setTrekPasskey(passkey: String?, trekId: String?) {
+        val id = trekId?.trim()?.takeIf { it.isNotBlank() }
+        if (id == null) {
+            prefs.edit().remove(KEY_TREK_PASSKEY).apply()
+            return
+        }
+        if (passkey.isNullOrBlank() || TrekInvites.isLegacyPlaceholder(passkey)) {
+            trekKeys.removeTrekKey(id)
+        } else {
+            trekKeys.putTrekKey(id, passkey)
+        }
+        // The plaintext prefs copy is never left behind after a migration.
+        prefs.edit().remove(KEY_TREK_PASSKEY).apply()
+    }
+
+    fun hasTrekKey(trekId: String): Boolean = trekKeys.hasTrekKey(trekId)
+
+    fun clearTrekKey(trekId: String) {
+        trekKeys.removeTrekKey(trekId)
+    }
+
+    /** One-time migration of the legacy plaintext key to Keystore storage. */
+    private fun migrateLegacyPasskey(trekId: String?): String? {
+        val legacy = prefs.getString(KEY_TREK_PASSKEY, null)
+        if (legacy.isNullOrBlank() || TrekInvites.isLegacyPlaceholder(legacy)) {
+            prefs.edit().remove(KEY_TREK_PASSKEY).apply()
+            return null
+        }
+        if (trekId == null) return legacy
+        trekKeys.putTrekKey(trekId, legacy)
+        prefs.edit().remove(KEY_TREK_PASSKEY).apply()
+        return legacy
     }
 
     fun isSosActive(): Boolean {
@@ -94,5 +147,19 @@ class UserPreferences(context: Context) {
 
     fun setSosActive(active: Boolean) {
         prefs.edit().putBoolean(KEY_IS_SOS_ACTIVE, active).apply()
+    }
+
+    fun getSosAckTimeoutMs(): Long {
+        val stored = prefs.getLong(KEY_SOS_ACK_TIMEOUT, SosIncident.DEFAULT_ACK_TIMEOUT_MS)
+        return stored.coerceIn(SosIncident.MIN_ACK_TIMEOUT_MS, SosIncident.MAX_ACK_TIMEOUT_MS)
+    }
+
+    fun setSosAckTimeoutMs(timeoutMs: Long) {
+        val clamped = timeoutMs.coerceIn(
+            SosIncident.MIN_ACK_TIMEOUT_MS,
+            SosIncident.MAX_ACK_TIMEOUT_MS
+        )
+        prefs.edit().putLong(KEY_SOS_ACK_TIMEOUT, clamped).apply()
+        _sosAckTimeoutFlow.value = clamped
     }
 }

@@ -8,16 +8,21 @@ import android.database.sqlite.SQLiteOpenHelper
 import com.example.mini_project.data.database.dao.AcknowledgementDao
 import com.example.mini_project.data.database.dao.ConversationReadDao
 import com.example.mini_project.data.database.dao.ImageTransferDao
+import com.example.mini_project.data.database.dao.MemberEventDao
 import com.example.mini_project.data.database.dao.MessageDao
 import com.example.mini_project.data.database.dao.PeerDao
 import com.example.mini_project.data.database.dao.RouteDao
+import com.example.mini_project.data.database.dao.SosIncidentDao
 import com.example.mini_project.data.database.dao.TrekDao
 import com.example.mini_project.data.database.entity.AcknowledgementEntity
 import com.example.mini_project.data.database.entity.ImageChunkEntity
 import com.example.mini_project.data.database.entity.ImageTransferEntity
+import com.example.mini_project.data.database.entity.MemberEventEntity
 import com.example.mini_project.data.database.entity.MessageEntity
 import com.example.mini_project.data.database.entity.PeerEntity
 import com.example.mini_project.data.database.entity.RouteEntity
+import com.example.mini_project.data.database.entity.SosAckEntity
+import com.example.mini_project.data.database.entity.SosIncidentEntity
 import com.example.mini_project.data.database.entity.TrekEntity
 import java.util.Locale
 
@@ -26,7 +31,7 @@ class TrailMeshDatabase private constructor(context: Context) :
 
     companion object {
         const val DATABASE_NAME = "trailmesh.db"
-        const val DATABASE_VERSION = 2
+        const val DATABASE_VERSION = 3
 
         @Volatile
         private var INSTANCE: TrailMeshDatabase? = null
@@ -53,10 +58,15 @@ class TrailMeshDatabase private constructor(context: Context) :
                 creatorId TEXT NOT NULL,
                 createdAt INTEGER NOT NULL,
                 status TEXT NOT NULL,
-                passkey TEXT
+                passkey TEXT,
+                description TEXT NOT NULL DEFAULT '',
+                privacyMode TEXT NOT NULL DEFAULT 'INVITE_ONLY',
+                ownerId TEXT NOT NULL DEFAULT '',
+                archived INTEGER NOT NULL DEFAULT 0
             );
             """.trimIndent()
         )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_treks_archived ON treks(archived);")
 
         // Peers Table
         db.execSQL(
@@ -175,6 +185,8 @@ class TrailMeshDatabase private constructor(context: Context) :
         db.execSQL("CREATE INDEX idx_acks_msg ON acknowledgements(messageId);")
 
         createConversationReadsTable(db)
+        createSosTables(db)
+        createMemberEventTables(db)
     }
 
     /**
@@ -219,6 +231,128 @@ class TrailMeshDatabase private constructor(context: Context) :
                 arrayOf<Any>(now)
             )
         }
+        if (oldVersion < 3) {
+            // Additive only. Existing messages, peers and keys are untouched.
+            db.execSQL("ALTER TABLE treks ADD COLUMN description TEXT NOT NULL DEFAULT '';")
+            db.execSQL("ALTER TABLE treks ADD COLUMN privacyMode TEXT NOT NULL DEFAULT 'INVITE_ONLY';")
+            db.execSQL("ALTER TABLE treks ADD COLUMN ownerId TEXT NOT NULL DEFAULT '';")
+            db.execSQL("ALTER TABLE treks ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;")
+            db.execSQL("UPDATE treks SET ownerId = creatorId WHERE ownerId = '';")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_treks_archived ON treks(archived);")
+            createSosTables(db)
+            createMemberEventTables(db)
+            migrateReadMarkersToTrekScope(db)
+        }
+    }
+
+    /**
+     * Read markers used to be keyed only by peer. Convert each distinct
+     * (trek, partner) pair into its own marker so one trek can never clear the
+     * unread badge of another trek conversation. Historical rows are marked as
+     * read at upgrade time, matching the existing v1->v2 behaviour.
+     */
+    private fun migrateReadMarkersToTrekScope(db: SQLiteDatabase) {
+        val now = System.currentTimeMillis()
+        db.execSQL(
+            """
+            INSERT OR IGNORE INTO conversation_reads (conversationId, lastReadAt)
+            SELECT UPPER(TRIM(
+                    CASE WHEN TRIM(trekId) = '' THEN 'DEFAULT_TREK' ELSE trekId END
+                )) || '|' || UPPER(TRIM(
+                    CASE
+                        WHEN UPPER(TRIM(destinationId)) = 'BROADCAST' THEN 'BROADCAST'
+                        WHEN isOutgoing = 1 THEN destinationId
+                        ELSE senderId
+                    END
+                )), ?
+            FROM messages
+            WHERE type IN ('TEXT', 'SOS', 'IMAGE_START')
+              AND TRIM(
+                    CASE
+                        WHEN UPPER(TRIM(destinationId)) = 'BROADCAST' THEN 'BROADCAST'
+                        WHEN isOutgoing = 1 THEN destinationId
+                        ELSE senderId
+                    END
+                  ) <> ''
+            GROUP BY UPPER(TRIM(
+                    CASE WHEN TRIM(trekId) = '' THEN 'DEFAULT_TREK' ELSE trekId END
+                )), UPPER(TRIM(
+                    CASE
+                        WHEN UPPER(TRIM(destinationId)) = 'BROADCAST' THEN 'BROADCAST'
+                        WHEN isOutgoing = 1 THEN destinationId
+                        ELSE senderId
+                    END
+                ))
+            """.trimIndent(),
+            arrayOf<Any>(now)
+        )
+    }
+
+    private fun createSosTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS sos_incidents (
+                sosId TEXT PRIMARY KEY,
+                trekId TEXT NOT NULL,
+                senderId TEXT NOT NULL,
+                senderName TEXT NOT NULL,
+                createdAt INTEGER NOT NULL,
+                latitude REAL,
+                longitude REAL,
+                locationAccuracyMeters REAL,
+                locationAgeMs INTEGER,
+                message TEXT NOT NULL,
+                status TEXT NOT NULL,
+                escalationDeadline INTEGER NOT NULL,
+                updatedAt INTEGER NOT NULL,
+                origin INTEGER NOT NULL,
+                escalationBroadcastAt INTEGER
+            );
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sos_trek ON sos_incidents(trekId);")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sos_sender ON sos_incidents(senderId);")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sos_status ON sos_incidents(status);")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sos_deadline ON sos_incidents(escalationDeadline);")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS sos_acknowledgements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                sosId TEXT NOT NULL,
+                responderId TEXT NOT NULL,
+                responderName TEXT NOT NULL,
+                type TEXT NOT NULL,
+                message TEXT NOT NULL,
+                timestamp INTEGER NOT NULL,
+                UNIQUE(sosId, responderId, type)
+            );
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sos_ack_sos ON sos_acknowledgements(sosId);")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sos_ack_responder ON sos_acknowledgements(responderId);")
+    }
+
+    private fun createMemberEventTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS member_events (
+                eventId TEXT PRIMARY KEY,
+                trekId TEXT NOT NULL,
+                actorId TEXT NOT NULL,
+                actorName TEXT NOT NULL,
+                type TEXT NOT NULL,
+                timestamp INTEGER NOT NULL,
+                lastSeen INTEGER,
+                latitude REAL,
+                longitude REAL,
+                resolved INTEGER NOT NULL
+            );
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_member_event_trek ON member_events(trekId);")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_member_event_actor ON member_events(actorId);")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_member_event_type ON member_events(type);")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_member_event_time ON member_events(timestamp);")
     }
 
     private fun createConversationReadsTable(db: SQLiteDatabase) {
@@ -253,6 +387,10 @@ class TrailMeshDatabase private constructor(context: Context) :
                 put("createdAt", trek.createdAt)
                 put("status", trek.status)
                 put("passkey", trek.passkey)
+                put("description", trek.description)
+                put("privacyMode", trek.privacyMode)
+                put("ownerId", trek.ownerId)
+                put("archived", if (trek.archived) 1 else 0)
             }
             writableDatabase.insertWithOnConflict("treks", null, values, SQLiteDatabase.CONFLICT_REPLACE)
         }
@@ -279,7 +417,11 @@ class TrailMeshDatabase private constructor(context: Context) :
             creatorId = c.getString(c.getColumnIndexOrThrow("creatorId")),
             createdAt = c.getLong(c.getColumnIndexOrThrow("createdAt")),
             status = c.getString(c.getColumnIndexOrThrow("status")),
-            passkey = if (c.isNull(c.getColumnIndexOrThrow("passkey"))) null else c.getString(c.getColumnIndexOrThrow("passkey"))
+            passkey = if (c.isNull(c.getColumnIndexOrThrow("passkey"))) null else c.getString(c.getColumnIndexOrThrow("passkey")),
+            description = c.getString(c.getColumnIndexOrThrow("description")),
+            privacyMode = c.getString(c.getColumnIndexOrThrow("privacyMode")),
+            ownerId = c.getString(c.getColumnIndexOrThrow("ownerId")),
+            archived = c.getInt(c.getColumnIndexOrThrow("archived")) == 1
         )
     }
 
@@ -400,6 +542,39 @@ class TrailMeshDatabase private constructor(context: Context) :
                 ORDER BY createdAt ASC
             """.trimIndent()
             val cursor = readableDatabase.rawQuery(sql, arrayOf(peerId, localNodeId, localNodeId, peerId))
+            cursor.use { while (it.moveToNext()) list.add(cursorToMessage(it)) }
+            return list
+        }
+
+        override fun getMessagesForTrekConversation(
+            trekId: String,
+            peerId: String,
+            localNodeId: String
+        ): List<MessageEntity> {
+            val list = mutableListOf<MessageEntity>()
+            val general = com.example.mini_project.domain.model.Message.isGeneralTrek(trekId)
+            val trekPredicate = if (general) {
+                "(TRIM(trekId) = '' OR UPPER(TRIM(trekId)) = 'DEFAULT_TREK')"
+            } else {
+                "UPPER(TRIM(trekId)) = UPPER(TRIM(?))"
+            }
+            val baseArgs = mutableListOf<String>()
+            if (!general) baseArgs.add(trekId)
+            baseArgs.addAll(listOf(peerId, localNodeId, localNodeId, peerId))
+            val sql = """
+                SELECT * FROM messages
+                WHERE type IN ('TEXT', 'SOS', 'IMAGE_START')
+                  AND $trekPredicate
+                  AND (
+                    (TRIM(destinationId) = TRIM(?) COLLATE NOCASE
+                        AND TRIM(senderId) = TRIM(?) COLLATE NOCASE)
+                    OR
+                    (TRIM(destinationId) = TRIM(?) COLLATE NOCASE
+                        AND TRIM(senderId) = TRIM(?) COLLATE NOCASE)
+                  )
+                ORDER BY createdAt ASC
+            """.trimIndent()
+            val cursor = readableDatabase.rawQuery(sql, baseArgs.toTypedArray())
             cursor.use { while (it.moveToNext()) list.add(cursorToMessage(it)) }
             return list
         }
@@ -736,5 +911,186 @@ class TrailMeshDatabase private constructor(context: Context) :
             }
             return list
         }
+    }
+
+    val sosIncidentDao: SosIncidentDao = object : SosIncidentDao {
+        override fun insertOrUpdate(incident: SosIncidentEntity) {
+            val values = ContentValues().apply {
+                put("sosId", incident.sosId)
+                put("trekId", incident.trekId)
+                put("senderId", incident.senderId)
+                put("senderName", incident.senderName)
+                put("createdAt", incident.createdAt)
+                put("latitude", incident.latitude)
+                put("longitude", incident.longitude)
+                put("locationAccuracyMeters", incident.locationAccuracyMeters)
+                put("locationAgeMs", incident.locationAgeMs)
+                put("message", incident.message)
+                put("status", incident.status)
+                put("escalationDeadline", incident.escalationDeadline)
+                put("updatedAt", incident.updatedAt)
+                put("origin", if (incident.origin) 1 else 0)
+                put("escalationBroadcastAt", incident.escalationBroadcastAt)
+            }
+            writableDatabase.insertWithOnConflict(
+                "sos_incidents", null, values, SQLiteDatabase.CONFLICT_REPLACE
+            )
+        }
+
+        override fun getIncident(sosId: String): SosIncidentEntity? {
+            val cursor = readableDatabase.query(
+                "sos_incidents", null, "sosId = ?", arrayOf(sosId), null, null, null
+            )
+            return cursor.use { if (it.moveToFirst()) cursorToSos(it) else null }
+        }
+
+        override fun getAllIncidents(): List<SosIncidentEntity> =
+            querySos(null, null)
+
+        override fun getOpenIncidents(): List<SosIncidentEntity> =
+            querySos("status IN ('ACTIVE','ESCALATED')", null)
+
+        override fun getIncidentsForTrek(trekId: String): List<SosIncidentEntity> =
+            querySos("trekId = ?", arrayOf(trekId))
+
+        private fun querySos(selection: String?, args: Array<String>?): List<SosIncidentEntity> {
+            val list = mutableListOf<SosIncidentEntity>()
+            val cursor = readableDatabase.query(
+                "sos_incidents", null, selection, args, null, null, "createdAt DESC"
+            )
+            cursor.use { while (it.moveToNext()) list.add(cursorToSos(it)) }
+            return list
+        }
+
+        override fun insertAck(ack: SosAckEntity): Boolean {
+            val values = ContentValues().apply {
+                put("sosId", ack.sosId)
+                put("responderId", ack.responderId)
+                put("responderName", ack.responderName)
+                put("type", ack.type)
+                put("message", ack.message)
+                put("timestamp", ack.timestamp)
+            }
+            return writableDatabase.insertWithOnConflict(
+                "sos_acknowledgements", null, values, SQLiteDatabase.CONFLICT_IGNORE
+            ) != -1L
+        }
+
+        override fun getAcks(sosId: String): List<SosAckEntity> {
+            val list = mutableListOf<SosAckEntity>()
+            val cursor = readableDatabase.query(
+                "sos_acknowledgements", null, "sosId = ?", arrayOf(sosId), null, null, "timestamp ASC"
+            )
+            cursor.use { while (it.moveToNext()) list.add(cursorToAck(it)) }
+            return list
+        }
+
+        override fun getExplicitAckCount(sosId: String): Int {
+            val cursor = readableDatabase.rawQuery(
+                "SELECT COUNT(DISTINCT responderId) FROM sos_acknowledgements WHERE sosId = ?",
+                arrayOf(sosId)
+            )
+            return cursor.use { if (it.moveToFirst()) it.getInt(0) else 0 }
+        }
+
+        private fun cursorToSos(c: Cursor) = SosIncidentEntity(
+            sosId = c.getString(c.getColumnIndexOrThrow("sosId")),
+            trekId = c.getString(c.getColumnIndexOrThrow("trekId")),
+            senderId = c.getString(c.getColumnIndexOrThrow("senderId")),
+            senderName = c.getString(c.getColumnIndexOrThrow("senderName")),
+            createdAt = c.getLong(c.getColumnIndexOrThrow("createdAt")),
+            latitude = if (c.isNull(c.getColumnIndexOrThrow("latitude"))) null else c.getDouble(c.getColumnIndexOrThrow("latitude")),
+            longitude = if (c.isNull(c.getColumnIndexOrThrow("longitude"))) null else c.getDouble(c.getColumnIndexOrThrow("longitude")),
+            locationAccuracyMeters = if (c.isNull(c.getColumnIndexOrThrow("locationAccuracyMeters"))) null else c.getFloat(c.getColumnIndexOrThrow("locationAccuracyMeters")),
+            locationAgeMs = if (c.isNull(c.getColumnIndexOrThrow("locationAgeMs"))) null else c.getLong(c.getColumnIndexOrThrow("locationAgeMs")),
+            message = c.getString(c.getColumnIndexOrThrow("message")),
+            status = c.getString(c.getColumnIndexOrThrow("status")),
+            escalationDeadline = c.getLong(c.getColumnIndexOrThrow("escalationDeadline")),
+            updatedAt = c.getLong(c.getColumnIndexOrThrow("updatedAt")),
+            origin = c.getInt(c.getColumnIndexOrThrow("origin")) == 1,
+            escalationBroadcastAt = if (c.isNull(c.getColumnIndexOrThrow("escalationBroadcastAt"))) null else c.getLong(c.getColumnIndexOrThrow("escalationBroadcastAt"))
+        )
+
+        private fun cursorToAck(c: Cursor) = SosAckEntity(
+            id = c.getLong(c.getColumnIndexOrThrow("id")),
+            sosId = c.getString(c.getColumnIndexOrThrow("sosId")),
+            responderId = c.getString(c.getColumnIndexOrThrow("responderId")),
+            responderName = c.getString(c.getColumnIndexOrThrow("responderName")),
+            type = c.getString(c.getColumnIndexOrThrow("type")),
+            message = c.getString(c.getColumnIndexOrThrow("message")),
+            timestamp = c.getLong(c.getColumnIndexOrThrow("timestamp"))
+        )
+    }
+
+    val memberEventDao: MemberEventDao = object : MemberEventDao {
+        override fun insert(event: MemberEventEntity): Boolean {
+            val values = ContentValues().apply {
+                put("eventId", event.eventId)
+                put("trekId", event.trekId)
+                put("actorId", event.actorId)
+                put("actorName", event.actorName)
+                put("type", event.type)
+                put("timestamp", event.timestamp)
+                put("lastSeen", event.lastSeen)
+                put("latitude", event.latitude)
+                put("longitude", event.longitude)
+                put("resolved", if (event.resolved) 1 else 0)
+            }
+            return writableDatabase.insertWithOnConflict(
+                "member_events", null, values, SQLiteDatabase.CONFLICT_IGNORE
+            ) != -1L
+        }
+
+        override fun getEvent(eventId: String): MemberEventEntity? {
+            val cursor = readableDatabase.query(
+                "member_events", null, "eventId = ?", arrayOf(eventId), null, null, null
+            )
+            return cursor.use { if (it.moveToFirst()) cursorToEvent(it) else null }
+        }
+
+        override fun getAllEvents(): List<MemberEventEntity> = queryEvents(null, null)
+
+        override fun getEventsForTrek(trekId: String): List<MemberEventEntity> =
+            queryEvents("trekId = ?", arrayOf(trekId))
+
+        override fun getOpenDisconnectEvent(trekId: String, actorId: String): MemberEventEntity? {
+            val cursor = readableDatabase.query(
+                "member_events", null,
+                "trekId = ? AND actorId = ? AND type = 'DISCONNECTED' AND resolved = 0",
+                arrayOf(trekId, actorId), null, null, "timestamp DESC"
+            )
+            return cursor.use { if (it.moveToFirst()) cursorToEvent(it) else null }
+        }
+
+        override fun resolveDisconnectEvents(trekId: String, actorId: String, timestamp: Long) {
+            val values = ContentValues().apply { put("resolved", 1) }
+            writableDatabase.update(
+                "member_events", values,
+                "trekId = ? AND actorId = ? AND type = 'DISCONNECTED' AND resolved = 0",
+                arrayOf(trekId, actorId)
+            )
+        }
+
+        private fun queryEvents(selection: String?, args: Array<String>?): List<MemberEventEntity> {
+            val list = mutableListOf<MemberEventEntity>()
+            val cursor = readableDatabase.query(
+                "member_events", null, selection, args, null, null, "timestamp DESC"
+            )
+            cursor.use { while (it.moveToNext()) list.add(cursorToEvent(it)) }
+            return list
+        }
+
+        private fun cursorToEvent(c: Cursor) = MemberEventEntity(
+            eventId = c.getString(c.getColumnIndexOrThrow("eventId")),
+            trekId = c.getString(c.getColumnIndexOrThrow("trekId")),
+            actorId = c.getString(c.getColumnIndexOrThrow("actorId")),
+            actorName = c.getString(c.getColumnIndexOrThrow("actorName")),
+            type = c.getString(c.getColumnIndexOrThrow("type")),
+            timestamp = c.getLong(c.getColumnIndexOrThrow("timestamp")),
+            lastSeen = if (c.isNull(c.getColumnIndexOrThrow("lastSeen"))) null else c.getLong(c.getColumnIndexOrThrow("lastSeen")),
+            latitude = if (c.isNull(c.getColumnIndexOrThrow("latitude"))) null else c.getDouble(c.getColumnIndexOrThrow("latitude")),
+            longitude = if (c.isNull(c.getColumnIndexOrThrow("longitude"))) null else c.getDouble(c.getColumnIndexOrThrow("longitude")),
+            resolved = c.getInt(c.getColumnIndexOrThrow("resolved")) == 1
+        )
     }
 }

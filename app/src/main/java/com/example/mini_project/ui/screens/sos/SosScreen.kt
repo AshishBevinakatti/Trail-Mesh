@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -51,7 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mini_project.R
-import com.example.mini_project.domain.model.Message
+import com.example.mini_project.domain.model.SosAckType
 import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.components.PhotoBackground
 import com.example.mini_project.ui.theme.TrailMeshColors
@@ -62,9 +63,18 @@ import androidx.compose.material3.IconButton
 @Composable
 fun SosScreen(
     viewModel: MainViewModel,
-    onBackClick: () -> Unit = {}
+    onBackClick: () -> Unit = {},
+    onViewRoute: (String) -> Unit = {}
 ) {
-    val activeSosList by viewModel.activeSosList.collectAsState()
+    val currentTime by androidx.compose.runtime.produceState(initialValue = System.currentTimeMillis()) {
+        while (true) {
+            kotlinx.coroutines.delay(1000L)
+            value = System.currentTimeMillis()
+        }
+    }
+    val sosIncidents by viewModel.sosIncidents.collectAsState()
+    val sosAcks by viewModel.sosAcks.collectAsState()
+    val localSosActive by viewModel.isLocalSosActive.collectAsState()
     var customAlertText by remember { mutableStateOf("") }
     var showConfirmDialog by remember { mutableStateOf(false) }
     var showDetailsSheet by remember { mutableStateOf(false) }
@@ -224,9 +234,15 @@ fun SosScreen(
                 lineHeight = 20.sp
             )
 
-            // Giant Send SOS Button (Screen 10 design)
+            // Giant Send/Cancel SOS Button (Screen 10 design)
             Button(
-                onClick = { showConfirmDialog = true },
+                onClick = {
+                    if (localSosActive) {
+                        viewModel.cancelSos()
+                    } else {
+                        showConfirmDialog = true
+                    }
+                },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = TrailMeshColors.EmergencyRed,
                     contentColor = Color.White
@@ -244,9 +260,19 @@ fun SosScreen(
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = "Send SOS",
+                    text = if (localSosActive) "Cancel SOS" else "Send SOS",
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold
+                )
+            }
+
+            if (localSosActive) {
+                Text(
+                    text = "SOS is active. Beacons repeat every 20s. Escalation to the general emergency channel starts if nobody explicitly acknowledges in time.",
+                    fontSize = 12.sp,
+                    color = Color.White.copy(alpha = 0.9f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
 
@@ -265,7 +291,8 @@ fun SosScreen(
                 )
             }
 
-            // Location Card (Screen 10 design)
+            // Location Card: this build has no location permission by design,
+            // so never display invented coordinates.
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = TrailMeshShapes.CardLarge,
@@ -296,21 +323,15 @@ fun SosScreen(
 
                     Column {
                         Text(
-                            text = "Your Location (Approx.)",
+                            text = "Location not shared",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White
                         )
                         Text(
-                            text = "Sharing with group members",
+                            text = "This offline build does not request GPS. Describe your position in the SOS details.",
                             fontSize = 11.sp,
                             color = Color.White.copy(alpha = 0.7f)
-                        )
-                        Text(
-                            text = "13.5321° N, 75.1023° E",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TrailMeshColors.MintLight
                         )
                     }
                 }
@@ -368,13 +389,15 @@ fun SosScreen(
                 }
             }
 
-            // Active SOS List (if any) — plain Column since the page scrolls
-            if (activeSosList.isNotEmpty()) {
+            // Active SOS incidents — plain Column since the page scrolls.
+            val openIncidents = sosIncidents.filter { it.isOpen }
+            if (openIncidents.isNotEmpty()) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    activeSosList.forEach { sosMsg ->
+                    openIncidents.forEach { incident ->
+                        val acks = sosAcks[incident.sosId].orEmpty()
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = TrailMeshShapes.CardMedium,
@@ -383,43 +406,200 @@ fun SosScreen(
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text(
-                                    text = "SOS FROM: ${sosMsg.senderName.ifBlank { sosMsg.senderId }}",
+                                    text = if (incident.origin) {
+                                        "YOUR ACTIVE SOS"
+                                    } else {
+                                        "SOS FROM: ${incident.senderName.ifBlank { incident.senderId }}"
+                                    },
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp,
                                     color = TrailMeshColors.EmergencyRedBright
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = sosMsg.payload,
+                                    text = incident.message,
                                     fontSize = 13.sp,
                                     color = TrailMeshColors.TextPrimary
                                 )
-                                // Incoming SOS: answer it or silence the alarm right here.
-                                if (!sosMsg.isOutgoing) {
-                                    Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = buildString {
+                                        append(incident.trekId)
+                                        append(" • ")
+                                        append(incident.status.name)
+                                        if (incident.escalationBroadcastAt != null) {
+                                            append(" • escalated to general channel")
+                                        }
+                                    },
+                                    fontSize = 11.sp,
+                                    color = TrailMeshColors.TextSecondary
+                                )
+
+                                if (incident.latitude != null && incident.longitude != null) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "📍 Location: %.4f, %.4f".format(incident.latitude, incident.longitude),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TrailMeshColors.TextPrimary
+                                    )
+                                }
+
+                                if (incident.status == com.example.mini_project.domain.model.SosStatus.ACTIVE) {
+                                    val remainingSec = ((incident.escalationDeadline - currentTime) / 1000).coerceAtLeast(0)
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = if (remainingSec > 0)
+                                            "⏱️ Escalation countdown: ${remainingSec / 60}:${"%02d".format(remainingSec % 60)}"
+                                        else
+                                            "⏱️ Escalation deadline reached (auto-broadcasting to nearby users)",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (remainingSec < 30) TrailMeshColors.EmergencyRed else TrailMeshColors.SunriseAmber
+                                    )
+                                    if (acks.isEmpty()) {
+                                        Text(
+                                            text = "Emergency automatically escalates to nearby non-members if no trek companion acknowledges before deadline.",
+                                            fontSize = 11.sp,
+                                            color = TrailMeshColors.TextSecondary
+                                        )
+                                    }
+                                } else if (incident.status == com.example.mini_project.domain.model.SosStatus.ESCALATED) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "⚠️ ESCALATED TO ALL NEARBY TRAILMESH USERS",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TrailMeshColors.EmergencyRed
+                                    )
+                                }
+
+                                if (acks.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "Acknowledged by " + acks.joinToString { ack ->
+                                            val who = ack.responderName.ifBlank { ack.responderId }
+                                            "$who (${ack.type.name.lowercase().replace('_', ' ')})"
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TrailMeshColors.NatureGreenPrimary
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(8.dp))
+                                if (!incident.origin) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Button(
+                                                onClick = {
+                                                    viewModel.acknowledgeSos(
+                                                        incident.sosId,
+                                                        SosAckType.COMING,
+                                                        "I'm coming to help — stay where you are!"
+                                                    )
+                                                    viewModel.stopSosAlarm()
+                                                },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = TrailMeshColors.NatureGreenPrimary
+                                                ),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text("I'm coming", fontSize = 12.sp)
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    viewModel.acknowledgeSos(
+                                                        incident.sosId,
+                                                        SosAckType.WITH_PERSON,
+                                                        "I am physically with the person in distress."
+                                                    )
+                                                    viewModel.stopSosAlarm()
+                                                },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = TrailMeshColors.MountainBlue
+                                                ),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text("With person", fontSize = 12.sp)
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Button(
+                                                onClick = {
+                                                    viewModel.acknowledgeSos(
+                                                        incident.sosId,
+                                                        SosAckType.SERVICES_CONTACTED,
+                                                        "Emergency search & rescue services have been contacted."
+                                                    )
+                                                    viewModel.stopSosAlarm()
+                                                },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = Color(0xFF6B46C1)
+                                                ),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text("Services notified", fontSize = 11.sp)
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    viewModel.acknowledgeSos(
+                                                        incident.sosId,
+                                                        SosAckType.ACKNOWLEDGED,
+                                                        "SOS seen. Help is being coordinated."
+                                                    )
+                                                    viewModel.stopSosAlarm()
+                                                },
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text("Acknowledge", color = TrailMeshColors.TextPrimary, fontSize = 12.sp)
+                                            }
+                                        }
+
+                                        Button(
+                                            onClick = { onViewRoute(incident.senderId) },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color.White,
+                                                contentColor = TrailMeshColors.TextDark
+                                            ),
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Route,
+                                                contentDescription = null,
+                                                tint = TrailMeshColors.NatureGreenPrimary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Route to Trekker", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                } else {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Button(
-                                            onClick = {
-                                                viewModel.sendTextMessage(
-                                                    sosMsg.senderId,
-                                                    "I'm coming to help — stay where you are!"
-                                                )
-                                                viewModel.stopSosAlarm()
-                                            },
+                                            onClick = { viewModel.resolveSos(incident.sosId) },
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = TrailMeshColors.NatureGreenPrimary
                                             ),
                                             modifier = Modifier.weight(1f)
                                         ) {
-                                            Text("I'm coming", fontSize = 13.sp)
+                                            Text("Mark resolved", fontSize = 13.sp)
                                         }
                                         TextButton(
-                                            onClick = { viewModel.stopSosAlarm() }
+                                            onClick = { viewModel.cancelSos() }
                                         ) {
-                                            Text("Mute", color = TrailMeshColors.TextSecondary)
+                                            Text("Cancel SOS", color = TrailMeshColors.EmergencyRedBright)
                                         }
                                     }
                                 }
@@ -427,6 +607,10 @@ fun SosScreen(
                         }
                     }
                 }
+            }
+
+            TextButton(onClick = { viewModel.stopSosAlarm() }) {
+                Text("Mute alarm", color = Color.White.copy(alpha = 0.8f))
             }
             }
         }

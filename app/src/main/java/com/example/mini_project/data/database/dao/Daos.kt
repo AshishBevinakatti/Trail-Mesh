@@ -3,9 +3,12 @@ package com.example.mini_project.data.database.dao
 import com.example.mini_project.data.database.entity.AcknowledgementEntity
 import com.example.mini_project.data.database.entity.ImageChunkEntity
 import com.example.mini_project.data.database.entity.ImageTransferEntity
+import com.example.mini_project.data.database.entity.MemberEventEntity
 import com.example.mini_project.data.database.entity.MessageEntity
 import com.example.mini_project.data.database.entity.PeerEntity
 import com.example.mini_project.data.database.entity.RouteEntity
+import com.example.mini_project.data.database.entity.SosAckEntity
+import com.example.mini_project.data.database.entity.SosIncidentEntity
 import com.example.mini_project.data.database.entity.TrekEntity
 
 interface TrekDao {
@@ -30,7 +33,10 @@ interface MessageDao {
     fun insertOrUpdate(message: MessageEntity)
     fun getMessageById(messageId: String): MessageEntity?
     fun getAllMessages(): List<MessageEntity>
+    /** Legacy unscoped lookup retained for compatibility/tests. */
     fun getMessagesForConversation(peerId: String, localNodeId: String): List<MessageEntity>
+    /** Trek-scoped conversation lookup. General chat maps blank/DEFAULT. */
+    fun getMessagesForTrekConversation(trekId: String, peerId: String, localNodeId: String): List<MessageEntity>
     fun getQueuedMessages(): List<MessageEntity>
     fun getPendingRetryMessages(maxRetries: Int): List<MessageEntity>
     fun updateMessageStatus(messageId: String, status: String, retryIncrement: Boolean = false)
@@ -68,4 +74,26 @@ interface ImageTransferDao {
 interface AcknowledgementDao {
     fun insert(ack: AcknowledgementEntity)
     fun getAcksForMessage(messageId: String): List<AcknowledgementEntity>
+}
+
+interface SosIncidentDao {
+    fun insertOrUpdate(incident: SosIncidentEntity)
+    fun getIncident(sosId: String): SosIncidentEntity?
+    fun getAllIncidents(): List<SosIncidentEntity>
+    fun getOpenIncidents(): List<SosIncidentEntity>
+    fun getIncidentsForTrek(trekId: String): List<SosIncidentEntity>
+
+    fun insertAck(ack: SosAckEntity): Boolean
+    fun getAcks(sosId: String): List<SosAckEntity>
+    fun getExplicitAckCount(sosId: String): Int
+}
+
+interface MemberEventDao {
+    /** Returns false when an event with the same deterministic ID exists. */
+    fun insert(event: MemberEventEntity): Boolean
+    fun getEvent(eventId: String): MemberEventEntity?
+    fun getAllEvents(): List<MemberEventEntity>
+    fun getEventsForTrek(trekId: String): List<MemberEventEntity>
+    fun getOpenDisconnectEvent(trekId: String, actorId: String): MemberEventEntity?
+    fun resolveDisconnectEvents(trekId: String, actorId: String, timestamp: Long)
 }

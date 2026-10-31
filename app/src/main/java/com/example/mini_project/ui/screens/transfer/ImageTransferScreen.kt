@@ -59,18 +59,23 @@ import java.util.Locale
 fun ImageTransferScreen(
     viewModel: MainViewModel,
     peerId: String = "",
+    trekId: String? = null,
     onBackClick: () -> Unit = {}
 ) {
     val peers by viewModel.peers.collectAsState()
     val transfers by viewModel.transfers.collectAsState()
     val localNodeId = viewModel.localNodeId
+    val scope = viewModel.normalizeTrekScope(trekId)
 
     val targetPeer = peers.find { it.peerId == peerId }
     val peerName = targetPeer?.displayName
         ?: if (peerId.isNotBlank()) "Companion (${peerId.take(4)})" else "All Companions"
 
     val transfer = transfers
-        .filter { it.senderId == peerId || it.receiverId == peerId }
+        .filter {
+            it.trekId.equals(scope, ignoreCase = true) &&
+                (it.senderId == peerId || it.receiverId == peerId)
+        }
         .maxByOrNull { it.createdAt }
 
     val outgoing = transfer?.senderId == localNodeId

@@ -145,6 +145,23 @@ fun RouteToFriendScreen(
                             )
                         }
                     } else {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp),
+                            shape = TrailMeshShapes.CardSmall,
+                            colors = CardDefaults.cardColors(containerColor = TrailMeshColors.MintSoft.copy(alpha = 0.5f)),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.NatureGreenPrimary.copy(alpha = 0.4f))
+                        ) {
+                            Text(
+                                text = "⚠️ BLE MESH ROUTING PATH: Shows wireless packet relay hops between nodes, NOT a physical walking trail.",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TrailMeshColors.NatureGreenPrimary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+
                         Text(
                             text = if (activeRoute != null) "Reachable via $hopCount hop${if (hopCount > 1) "s" else ""}" else if (selectedPeer.isDirectlyConnected) "Direct BLE Link Active" else "Discovering Multi-hop Route...",
                             fontWeight = FontWeight.Bold,

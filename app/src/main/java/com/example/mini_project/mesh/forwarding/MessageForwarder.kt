@@ -46,8 +46,15 @@ class MessageForwarder(
         const val DIRECT_COOLDOWN_MS = 60_000L
     }
 
-    /** Trek crypto supplied by the ViewModel (null = plaintext, e.g. tests). */
+    /** Legacy/global crypto supplied by callers (null = plaintext, e.g. tests). */
     var cryptoProvider: (() -> CryptoManager?)? = null
+
+    /**
+     * Trek-aware crypto. When present it takes precedence so queued messages
+     * from an archived trek are never encrypted/decrypted with the key of the
+     * currently active trek. General chat explicitly returns a no-key manager.
+     */
+    var cryptoProviderForTrek: ((String) -> CryptoManager?)? = null
 
     private val directCooldownUntil = ConcurrentHashMap<String, Long>()
 
@@ -121,20 +128,27 @@ class MessageForwarder(
      * only the final destination reveals the plaintext. Control packets
      * (ACK/PEER_INFO/...) stay plaintext so routing keeps working.
      */
+    private fun cryptoFor(trekId: String): CryptoManager? = try {
+        cryptoProviderForTrek?.invoke(trekId) ?: cryptoProvider?.invoke()
+    } catch (e: Exception) {
+        Log.w(TAG, "[FWD] Crypto provider failed: ${e.message}")
+        null
+    }
+
     private fun protectForSend(message: Message, raw: ByteArray): ByteArray {
         if (message.type != MessageType.TEXT && message.type != MessageType.SOS) return raw
         return try {
-            cryptoProvider?.invoke()?.takeIf { it.isEncryptionEnabled }?.encrypt(raw) ?: raw
+            cryptoFor(message.trekId)?.takeIf { it.isEncryptionEnabled }?.encrypt(raw) ?: raw
         } catch (e: Exception) {
             Log.w(TAG, "[FWD] Encrypt failed, sending plaintext: ${e.message}")
             raw
         }
     }
 
-    private fun revealOnDelivery(type: MessageType, raw: ByteArray): ByteArray {
+    private fun revealOnDelivery(type: MessageType, raw: ByteArray, trekId: String): ByteArray {
         if (type != MessageType.TEXT && type != MessageType.SOS) return raw
         return try {
-            cryptoProvider?.invoke()?.decrypt(raw) ?: raw
+            cryptoFor(trekId)?.decrypt(raw) ?: raw
         } catch (e: Exception) {
             raw
         }
@@ -549,7 +563,10 @@ class MessageForwarder(
         if (isForMe) {
             // Local Delivery. Final destination reveals the E2E-encrypted
             // payload; relays never reach this branch for others' traffic.
-            val payloadText = String(revealOnDelivery(packet.header.type, packet.payload), StandardCharsets.UTF_8)
+            val payloadText = String(
+                revealOnDelivery(packet.header.type, packet.payload, packet.header.trekId),
+                StandardCharsets.UTF_8
+            )
             val senderPeer = peerManager.getPeer(packet.header.sourceId)
             val senderName = senderPeer?.displayName ?: "Node-${packet.header.sourceId}"
 
