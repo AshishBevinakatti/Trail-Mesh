@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,15 +25,22 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.window.Dialog
+import android.content.Intent
+import com.example.mini_project.ui.common.QrCodeGenerator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -106,10 +114,68 @@ fun TrekDashboardScreen(
     var selectedTab by remember { mutableStateOf(0) } // 0 = Members, 1 = Chats, 2 = Invites
     var showLeaveDialog by remember { mutableStateOf(false) }
     var showInviteDialog by remember { mutableStateOf(false) }
+    var showEnlargedQr by remember { mutableStateOf(false) }
     var selectedMemberForDetails by remember { mutableStateOf<MemberPresence?>(null) }
+
+    val qrBitmap = remember(inviteCode) {
+        inviteCode?.let { QrCodeGenerator.generateQrImageBitmap(it, sizePx = 512) }
+    }
 
     val trekTitle = activeTrekName ?: "No Active Trek"
     val totalCount = if (activeTrekId != null) (memberPresences.size + 1) else 1
+
+    if (showEnlargedQr && qrBitmap != null) {
+        Dialog(onDismissRequest = { showEnlargedQr = false }) {
+            Card(
+                shape = TrailMeshShapes.CardLarge,
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Text(
+                        text = trekTitle,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        color = TrailMeshColors.TextDark,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                    Text(
+                        text = "Scan with TrailMesh to Join",
+                        fontSize = 12.sp,
+                        color = Color(0xFF5A7578)
+                    )
+                    Image(
+                        bitmap = qrBitmap,
+                        contentDescription = "Trek QR Code",
+                        modifier = Modifier
+                            .size(260.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(12.dp))
+                    )
+                    Text(
+                        text = "Trek ID: ${activeTrekId.orEmpty()}",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TrailMeshColors.NatureGreenPrimary
+                    )
+                    Button(
+                        onClick = { showEnlargedQr = false },
+                        colors = ButtonDefaults.buttonColors(containerColor = TrailMeshColors.NatureGreenPrimary),
+                        shape = TrailMeshShapes.ButtonPill,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Close", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
 
     if (showLeaveDialog) {
         AlertDialog(
@@ -153,30 +219,62 @@ fun TrekDashboardScreen(
             onDismissRequest = { showInviteDialog = false },
             title = {
                 Text(
-                    text = "Invite Companion to Trek",
+                    text = "Invite Companions",
                     fontWeight = FontWeight.Bold,
                     color = TrailMeshColors.TextDark
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (activeTrekId != null) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (activeTrekId != null && inviteCode != null) {
                         Text(
-                            text = "Share this Invite Code with companions:",
-                            fontSize = 13.sp,
-                            color = Color(0xFF5A7578)
+                            text = trekTitle,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = TrailMeshColors.NatureGreenPrimary
                         )
+
+                        if (qrBitmap != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(175.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White)
+                                    .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        showInviteDialog = false
+                                        showEnlargedQr = true
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    bitmap = qrBitmap,
+                                    contentDescription = "Trek QR Code",
+                                    modifier = Modifier.fillMaxSize().padding(6.dp)
+                                )
+                            }
+                            Text(
+                                text = "Tap QR to enlarge for companion scanning",
+                                fontSize = 11.sp,
+                                color = Color(0xFF5A7578)
+                            )
+                        }
+
+                        // Code Box with Copy
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(Color.White, RoundedCornerShape(10.dp))
                                 .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(10.dp))
                                 .clickable {
-                                    val code = inviteCode ?: activeTrekId.orEmpty()
-                                    clipboardManager.setText(AnnotatedString(code))
+                                    clipboardManager.setText(AnnotatedString(inviteCode))
                                     Toast.makeText(context, "Copied invite code", Toast.LENGTH_SHORT).show()
                                 }
-                                .padding(14.dp),
+                                .padding(12.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Row(
@@ -184,35 +282,92 @@ fun TrekDashboardScreen(
                                 horizontalArrangement = Arrangement.Center
                             ) {
                                 Text(
-                                    text = inviteCode ?: activeTrekId.orEmpty(),
-                                    fontSize = 13.sp,
+                                    text = inviteCode,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = TrailMeshColors.NatureGreenPrimary,
                                     letterSpacing = 0.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Icon(
                                     imageVector = Icons.Default.ContentCopy,
                                     contentDescription = "Copy",
                                     tint = TrailMeshColors.NatureGreenPrimary,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(14.dp)
                                 )
                             }
                         }
-                        Text(
-                            text = "Format: TM1|<TREK_ID>|<KEY>. Contains the secure encryption key for offline authenticated communication.",
-                            fontSize = 11.sp,
-                            color = Color(0xFF8A9A9B)
-                        )
-                        Text(
-                            text = "Trek ID: ${activeTrekId.orEmpty()}",
-                            fontSize = 11.sp,
-                            color = Color(0xFF8A9A9B)
-                        )
+
+                        // Action Buttons: Copy and Share
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    clipboardManager.setText(AnnotatedString(inviteCode))
+                                    Toast.makeText(context, "Copied invite code", Toast.LENGTH_SHORT).show()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = TrailMeshColors.MintSoft),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = null,
+                                    tint = TrailMeshColors.MintDarkText,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Copy", color = TrailMeshColors.MintDarkText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+
+                            Button(
+                                onClick = {
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "TrailMesh Trek Invite: $trekTitle")
+                                        putExtra(
+                                            Intent.EXTRA_TEXT,
+                                            "Join my trek '$trekTitle' on TrailMesh!\n\nInvite Code:\n$inviteCode\n\nOpen TrailMesh -> Join a Trek -> Paste code or scan my QR code."
+                                        )
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share Trek Invite"))
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = TrailMeshColors.MintSoft),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = null,
+                                    tint = TrailMeshColors.MintDarkText,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Share", color = TrailMeshColors.MintDarkText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        // Instructions
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(TrailMeshColors.CreamPrimary, RoundedCornerShape(8.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text("How companions join:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TrailMeshColors.TextDark)
+                            Text("1. Open TrailMesh on companion's device", fontSize = 10.sp, color = Color(0xFF5A7578))
+                            Text("2. Tap 'Join a Trek' on Home screen", fontSize = 10.sp, color = Color(0xFF5A7578))
+                            Text("3. Tap 'Scan QR' or paste this invite code", fontSize = 10.sp, color = Color(0xFF5A7578))
+                        }
                     } else {
                         Text(
-                            text = "You are not currently in a trek group. Create a new trek from Home to generate an invite code.",
+                            text = "You are not currently in an active trek group. Create a trek from Home to generate an invitation code.",
                             fontSize = 13.sp,
                             color = Color(0xFF5A7578)
                         )
@@ -847,56 +1002,164 @@ fun TrekDashboardScreen(
                     }
                 }
                 2 -> {
-                    // Invites Tab
+                    // Invites Tab: Live QR Code & Sharing
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .background(Color.White, TrailMeshShapes.CardLarge)
                             .border(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f), TrailMeshShapes.CardLarge)
-                            .padding(20.dp),
+                            .padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.QrCodeScanner,
-                            contentDescription = null,
-                            tint = TrailMeshColors.NatureGreenPrimary,
-                            modifier = Modifier.size(54.dp)
-                        )
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = if (activeTrekId != null) "Group Invite Code" else "No Active Trek Group",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            color = TrailMeshColors.TextDark
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = if (activeTrekId != null) {
-                                inviteCode ?: "Invite unavailable on this device"
-                            } else {
-                                "Create a trek to generate an invite code for companions."
-                            },
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TrailMeshColors.NatureGreenPrimary,
-                            letterSpacing = 0.5.sp,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                        )
                         if (activeTrekId != null && inviteCode != null) {
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Button(
-                                onClick = {
-                                    clipboardManager.setText(AnnotatedString(inviteCode))
-                                    Toast.makeText(context, "Copied invite code to clipboard", Toast.LENGTH_SHORT).show()
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = TrailMeshColors.MintSoft),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = null, tint = TrailMeshColors.MintDarkText, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Copy Code", color = TrailMeshColors.MintDarkText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Trek Invite QR Code",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = TrailMeshColors.TextDark
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            if (qrBitmap != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(185.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.White)
+                                        .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(12.dp))
+                                        .clickable { showEnlargedQr = true },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Image(
+                                        bitmap = qrBitmap,
+                                        contentDescription = "Trek Invite QR Code",
+                                        modifier = Modifier.fillMaxSize().padding(6.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.clickable { showEnlargedQr = true }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ZoomIn,
+                                        contentDescription = "Enlarge QR",
+                                        tint = TrailMeshColors.NatureGreenPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Tap to enlarge for trail scanning",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = TrailMeshColors.NatureGreenPrimary
+                                    )
+                                }
                             }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            // Code Display Box
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(TrailMeshColors.CreamPrimary, RoundedCornerShape(10.dp))
+                                    .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        clipboardManager.setText(AnnotatedString(inviteCode))
+                                        Toast.makeText(context, "Copied invite code", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = inviteCode,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TrailMeshColors.NatureGreenPrimary,
+                                        letterSpacing = 0.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "Copy",
+                                        tint = TrailMeshColors.NatureGreenPrimary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            // Dual Action Buttons: Copy & Share
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        clipboardManager.setText(AnnotatedString(inviteCode))
+                                        Toast.makeText(context, "Copied invite code to clipboard", Toast.LENGTH_SHORT).show()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = TrailMeshColors.MintSoft),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = null, tint = TrailMeshColors.MintDarkText, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Copy Code", color = TrailMeshColors.MintDarkText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+
+                                Button(
+                                    onClick = {
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, "TrailMesh Trek Invite: $trekTitle")
+                                            putExtra(
+                                                Intent.EXTRA_TEXT,
+                                                "Join my trek '$trekTitle' on TrailMesh!\n\nInvite Code:\n$inviteCode\n\nOpen TrailMesh -> Join a Trek -> Paste code or scan my QR code."
+                                            )
+                                        }
+                                        context.startActivity(Intent.createChooser(shareIntent, "Share Trek Invite"))
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = TrailMeshColors.MintSoft),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.Share, contentDescription = null, tint = TrailMeshColors.MintDarkText, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Share", color = TrailMeshColors.MintDarkText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.QrCodeScanner,
+                                contentDescription = null,
+                                tint = TrailMeshColors.NatureGreenPrimary,
+                                modifier = Modifier.size(54.dp)
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = "No Active Trek Group",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = TrailMeshColors.TextDark
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Create a trek to generate an invite code and QR code for companions.",
+                                fontSize = 13.sp,
+                                color = Color(0xFF5A7578),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
                         }
                     }
                 }

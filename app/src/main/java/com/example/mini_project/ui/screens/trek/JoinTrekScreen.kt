@@ -47,6 +47,9 @@ import com.example.mini_project.ui.MainViewModel
 import androidx.compose.foundation.Image
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
+import com.example.mini_project.security.TrekInvites
 import com.example.mini_project.R
 import com.example.mini_project.ui.components.TrailMeshTopBar
 import com.example.mini_project.ui.theme.TrailMeshColors
@@ -58,11 +61,31 @@ fun JoinTrekScreen(
     onBackClick: () -> Unit = {},
     onTrekJoined: () -> Unit
 ) {
+    val context = LocalContext.current
     var trekIdInput by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showQrScanner by remember { mutableStateOf(false) }
 
     val peers by viewModel.peers.collectAsState()
     val discoveredTrek = peers.firstOrNull { it.trekId != null }
+
+    if (showQrScanner) {
+        QrScannerDialog(
+            onDismissRequest = { showQrScanner = false },
+            onQrScanned = { payload ->
+                trekIdInput = payload
+                errorMessage = null
+                val parsed = TrekInvites.parse(payload)
+                if (parsed != null) {
+                    Toast.makeText(
+                        context,
+                        "Scanned Trek ID: ${parsed.trekId}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -115,7 +138,7 @@ fun JoinTrekScreen(
                         errorMessage = null
                     },
                     trailingIcon = {
-                        IconButton(onClick = { /* Simulated QR trigger */ }) {
+                        IconButton(onClick = { showQrScanner = true }) {
                             Icon(
                                 imageVector = Icons.Default.QrCode,
                                 contentDescription = "Scan QR",
@@ -154,7 +177,7 @@ fun JoinTrekScreen(
                         .size(110.dp)
                         .background(Color.White, shape = TrailMeshShapes.CardMedium)
                         .border(1.5.dp, Color(0xFFE2E8F0), shape = TrailMeshShapes.CardMedium)
-                        .clickable { /* Tap to scan action */ },
+                        .clickable { showQrScanner = true },
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
