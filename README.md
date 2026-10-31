@@ -89,6 +89,13 @@ The compiled APK will be generated at:
 
 ## 6. Project Architecture & Documentation Links
 
+* [AGENTS.md](AGENTS.md) — Mandatory guidelines and context for AI coding agents and contributors.
+* [docs/RELEASE_APPROVAL_POLICY.md](docs/RELEASE_APPROVAL_POLICY.md) — Mandatory release approval policy and gating rules.
+* [docs/GIT_REPOSITORY_ARCHITECTURE.md](docs/GIT_REPOSITORY_ARCHITECTURE.md) — Private source code vs. public OTA distribution repository architecture.
+* [docs/OTA_UPDATE_ARCHITECTURE.md](docs/OTA_UPDATE_ARCHITECTURE.md) — Detailed OTA update subsystem architecture and security.
+* [docs/RELEASE_AND_DEPLOYMENT_GUIDE.md](docs/RELEASE_AND_DEPLOYMENT_GUIDE.md) — Canonical release publication and verification guide.
+* [docs/AI_AGENT_PROJECT_CONTEXT.md](docs/AI_AGENT_PROJECT_CONTEXT.md) — AI agent operational rules, signing key preservation, and verification procedures.
+* [docs/RELEASE_HISTORY.md](docs/RELEASE_HISTORY.md) — Release history, checksums, and changelog.
 * [ARCHITECTURE.md](ARCHITECTURE.md) — Detailed layered architectural breakdown.
 * [PROTOCOL.md](PROTOCOL.md) — Application-layer packet structure, binary layout, and state machine.
 * [TESTING.md](TESTING.md) — Unit test suites, integration tests, and multi-phone physical test guides.
