@@ -7,7 +7,40 @@ This document tracks all Over-The-Air (OTA) releases published to the public rel
 
 ## Published Releases
 
-### TrailMesh v1.4.0 (Current Latest Release)
+### TrailMesh v1.4.1 (Current Latest Release)
+
+| Attribute | Value |
+|:----------|:------|
+| **Release Tag** | `v1.4.1` |
+| **Release Name** | `TrailMesh 1.4.1` |
+| **Published Date** | 2026-10-31 |
+| **Package ID** | `com.example.mini_project` |
+| **Version Code** | `8` |
+| **Version Name** | `1.4.1` |
+| **Min SDK / Target SDK** | `26` / `37` |
+| **Release URL** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/tag/v1.4.1 |
+| **APK Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.4.1/trailmesh.apk |
+| **Metadata Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.4.1/update.json |
+| **Checksum Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.4.1/trailmesh.apk.sha256 |
+| **APK SHA-256 Digest** | `c4c194ca559ff6853eb66ea3abc47902110105fcb70e570a0586c5d127223fdf` |
+| **Signing Certificate SHA-256** | `5C:94:E6:5A:73:2B:36:62:C4:C1:C7:16:5C:D3:13:08:31:AA:95:EE:FF:92:CE:B7:BB:C1:FF:E5:23:91:AC:BD` |
+
+#### Published Metadata (`update.json`):
+```json
+{
+  "versionName": "1.4.1",
+  "versionCode": 8,
+  "apkFileName": "trailmesh.apk",
+  "releaseNotes": "- Fixed Profile Screen Uptime Display: Accurately tracks TrailMesh app session uptime rather than device boot time\n- Real-time Uptime Updates: Profile screen displays live session duration refreshing automatically every minute\n- Preserved Core System: Reliable multi-hop BLE mesh networking, offline trek chats, QR companion invites, and 2-stage SOS escalation",
+  "minimumSupportedVersionCode": 1,
+  "forceUpdate": false,
+  "apkSha256": "c4c194ca559ff6853eb66ea3abc47902110105fcb70e570a0586c5d127223fdf"
+}
+```
+
+---
+
+### TrailMesh v1.4.0
 
 | Attribute | Value |
 |:----------|:------|
