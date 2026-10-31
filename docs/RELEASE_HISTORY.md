@@ -7,7 +7,40 @@ This document tracks all Over-The-Air (OTA) releases published to the public rel
 
 ## Published Releases
 
-### TrailMesh v1.3.0 (Current Latest Release)
+### TrailMesh v1.4.0 (Current Latest Release)
+
+| Attribute | Value |
+|:----------|:------|
+| **Release Tag** | `v1.4.0` |
+| **Release Name** | `TrailMesh 1.4.0` |
+| **Published Date** | 2026-10-31 |
+| **Package ID** | `com.example.mini_project` |
+| **Version Code** | `7` |
+| **Version Name** | `1.4.0` |
+| **Min SDK / Target SDK** | `26` / `37` |
+| **Release URL** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/tag/v1.4.0 |
+| **APK Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.4.0/trailmesh.apk |
+| **Metadata Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.4.0/update.json |
+| **Checksum Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.4.0/trailmesh.apk.sha256 |
+| **APK SHA-256 Digest** | `23a2f81c921ba8f6d50b1f22eb78f87c08819d07e94fd288e8e53f2c702dc1ca` |
+| **Signing Certificate SHA-256** | `5C:94:E6:5A:73:2B:36:62:C4:C1:C7:16:5C:D3:13:08:31:AA:95:EE:FF:92:CE:B7:BB:C1:FF:E5:23:91:AC:BD` |
+
+#### Published Metadata (`update.json`):
+```json
+{
+  "versionName": "1.4.0",
+  "versionCode": 7,
+  "apkFileName": "trailmesh.apk",
+  "releaseNotes": "- Offline QR Code Generation: Create scannable QR codes for trek invites without internet\n- CameraX QR Scanner: Fast offline camera scanner with reticle, laser, flashlight, and gallery fallback\n- 1-Tap Invite Sharing: Copy and share trek codes via Android share sheet\n- Faster 5-Minute OTA Updates: Reduced automatic update check frequency from 6 hours to 5 minutes\n- Active Background Polling: App periodically checks for new updates every 5 minutes while active\n- Preserved Core System: Reliable multi-hop BLE mesh networking, isolated trek chats, and 2-stage SOS escalation",
+  "minimumSupportedVersionCode": 1,
+  "forceUpdate": false,
+  "apkSha256": "23a2f81c921ba8f6d50b1f22eb78f87c08819d07e94fd288e8e53f2c702dc1ca"
+}
+```
+
+---
+
+### TrailMesh v1.3.0
 
 | Attribute | Value |
 |:----------|:------|
