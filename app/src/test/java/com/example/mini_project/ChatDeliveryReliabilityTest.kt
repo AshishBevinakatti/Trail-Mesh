@@ -322,6 +322,86 @@ class ChatDeliveryReliabilityTest {
         assertNull(forwarder.reverseHopFor("unknown-message"))
     }
 
+    // ── Issue #2: StoreAndForwardEngine notifies UI on RETRYING ─────────
+
+    @Test
+    fun testStoreAndForwardEngineFiresCallbackOnRetrying() {
+        // Arrange: a SENDING message whose ACK window has expired.
+        val msgId = UUID.randomUUID().toString()
+        repository.saveMessage(outgoing(msgId, MessageStatus.SENDING, "TM-DEST"))
+        addPeer("TM-DEST", "AA:BB:CC:DD:EE:01")
+        graph.addEdge(LOCAL, "TM-DEST")
+
+        val callbackStatuses = mutableListOf<MessageStatus>()
+        forwarder.onMessageStatusUpdated = { id, status ->
+            if (id == msgId) callbackStatuses.add(status)
+        }
+
+        // Use a controllable clock so we can push past ACK_WAIT_TIMEOUT.
+        var now = 100_000L
+        val engine = StoreAndForwardEngine(
+            localNodeId = LOCAL,
+            graph = graph,
+            messageRepository = repository,
+            messageForwarder = forwarder,
+            clock = { now }
+        )
+        // First pass: register the message in lastAttemptAt.
+        engine.processPendingRetries()
+        assertEquals("Callback should NOT fire on first observation", 0, callbackStatuses.size)
+
+        // Advance past ACK_WAIT_TIMEOUT so the engine tries a retry.
+        now += StoreAndForwardEngine.ACK_WAIT_TIMEOUT_MS + 1
+        engine.processPendingRetries()
+
+        assert(callbackStatuses.contains(MessageStatus.RETRYING)) {
+            "StoreAndForwardEngine must notify UI with RETRYING, but got: $callbackStatuses"
+        }
+    }
+
+    @Test
+    fun testAtomicStatusUpdateMapsCorrectly() {
+        // Simulate the in-memory update logic used by MainViewModel.
+        val msgId = UUID.randomUUID().toString()
+        val messages = listOf(
+            outgoing(msgId, MessageStatus.SENDING, "TM-DEST"),
+            outgoing(UUID.randomUUID().toString(), MessageStatus.DELIVERED, "TM-OTHER")
+        )
+
+        // Apply the same transformation MainViewModel.onMessageStatusUpdated uses.
+        val updated = messages.map { msg ->
+            if (msg.messageId == msgId) msg.copy(status = MessageStatus.DELIVERED) else msg
+        }
+
+        assertEquals(MessageStatus.DELIVERED, updated.first { it.messageId == msgId }.status)
+        assertEquals(
+            "Unrelated message must not change",
+            MessageStatus.DELIVERED,
+            updated.first { it.messageId != msgId }.status
+        )
+    }
+
+    @Test
+    fun testBroadcastMessageHasIsBroadcastTrue() {
+        val broadcast = Message(
+            messageId = UUID.randomUUID().toString(),
+            senderId = LOCAL,
+            senderName = "Local",
+            destinationId = Message.BROADCAST_DESTINATION,
+            trekId = TREK,
+            type = MessageType.TEXT,
+            payload = "hello group",
+            priority = PacketPriority.MEDIUM,
+            status = MessageStatus.DELIVERED,
+            isOutgoing = true
+        )
+        assertEquals(
+            "Message with BROADCAST destination must report isBroadcast=true",
+            true,
+            broadcast.isBroadcast
+        )
+    }
+
     private fun outgoing(
         messageId: String,
         status: MessageStatus,

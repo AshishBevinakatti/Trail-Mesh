@@ -624,6 +624,7 @@ private fun ShowcaseMessageBubble(
                     if (isOutgoing) {
                         MessageDeliveryStatus(
                             status = message.status,
+                            isBroadcast = message.isBroadcast,
                             metaColor = metaColor
                         )
                     }
@@ -641,7 +642,7 @@ private data class DeliveryStatusVisual(
 )
 
 @Composable
-private fun MessageDeliveryStatus(status: MessageStatus, metaColor: Color) {
+private fun MessageDeliveryStatus(status: MessageStatus, isBroadcast: Boolean = false, metaColor: Color) {
     val visual = when (status) {
         MessageStatus.QUEUED -> DeliveryStatusVisual(
             icon = Icons.Default.Schedule,
@@ -667,12 +668,22 @@ private fun MessageDeliveryStatus(status: MessageStatus, metaColor: Color) {
             label = "Retrying",
             tint = metaColor
         )
-        MessageStatus.DELIVERED -> DeliveryStatusVisual(
-            icon = Icons.Default.DoneAll,
-            description = "Delivered",
-            label = null,
-            tint = TrailMeshColors.NatureGreenPrimary
-        )
+        MessageStatus.DELIVERED -> if (isBroadcast) {
+            // Broadcasts have no E2E ACK; show single check ("Sent") instead of false double-tick.
+            DeliveryStatusVisual(
+                icon = Icons.Default.Check,
+                description = "Sent",
+                label = "Sent",
+                tint = metaColor
+            )
+        } else {
+            DeliveryStatusVisual(
+                icon = Icons.Default.DoneAll,
+                description = "Delivered",
+                label = null,
+                tint = TrailMeshColors.NatureGreenPrimary
+            )
+        }
         MessageStatus.FAILED -> DeliveryStatusVisual(
             icon = Icons.Default.ErrorOutline,
             description = "Not delivered",
