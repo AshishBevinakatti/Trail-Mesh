@@ -85,6 +85,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
@@ -349,8 +350,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _messages.value = messageRepository.getAllMessages()
             }
         }
+        // A status write can come from several places: the forwarder (ACKs),
+        // the retry engine, or a manual resend. Repository events are the single
+        // source of truth so every persisted transition reaches the open chat,
+        // not just the ones that happen to call the forwarder callback.
+        viewModelScope.launch {
+            messageRepository.statusUpdates.collect { update ->
+                _messages.value = messageRepository.getAllMessages()
+                if (update.status == MessageStatus.DELIVERED) {
+                    markTransferDelivered(update.messageId)
+                }
+            }
+        }
         messageForwarder.onMessageStatusUpdated = { id, status ->
-            _messages.value = messageRepository.getAllMessages()
             if (status == MessageStatus.DELIVERED) {
                 markTransferDelivered(id)
             }
@@ -1627,6 +1639,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         messageForwarder.sendOutgoingMessage(msg) { _ ->
             _messages.value = messageRepository.getAllMessages()
         }
+    }
+
+    /** Reload persisted messages so a returning screen never shows a stale tick. */
+    fun refreshMessages() {
+        _messages.value = messageRepository.getAllMessages()
     }
 
     /** Manual resend from tapping a stuck/failed bubble: fresh retry budget. */

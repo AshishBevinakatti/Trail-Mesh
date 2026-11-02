@@ -32,9 +32,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DoneAll
-import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -60,6 +63,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +72,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.mini_project.domain.model.Message
 import com.example.mini_project.domain.model.MessageStatus
 import com.example.mini_project.domain.model.PeerIdentity
@@ -187,6 +193,15 @@ fun ChatScreen(
     androidx.compose.runtime.DisposableEffect(targetPeerId, chatScope) {
         viewModel.setActiveChat(targetPeerId, chatScope)
         onDispose { viewModel.setActiveChat(null) }
+    }
+
+    // Re-read the persisted rows when this chat opens or the app returns to
+    // the foreground. Status events keep it live while the screen is open.
+    LaunchedEffect(targetPeerId, chatScope) {
+        viewModel.refreshMessages()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshMessages()
     }
 
     // Image-related errors ("larger than 5 MB", "no route", etc.)
@@ -435,7 +450,7 @@ fun ChatScreen(
                 }
             }
 
-            items(chatMessages) { message ->
+            items(chatMessages, key = { it.messageId }) { message ->
                 val canResend = !message.isImage && message.isOutgoing &&
                     (message.status == MessageStatus.QUEUED ||
                         message.status == MessageStatus.SENDING ||
@@ -607,33 +622,82 @@ private fun ShowcaseMessageBubble(
                     )
 
                     if (isOutgoing) {
-                        when (message.status) {
-                            MessageStatus.DELIVERED -> {
-                                Icon(
-                                    imageVector = Icons.Default.DoneAll,
-                                    contentDescription = "Delivered",
-                                    tint = TrailMeshColors.NatureGreenPrimary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                            MessageStatus.FORWARDED -> {
-                                Text("• Relayed", fontSize = 10.sp, color = metaColor)
-                            }
-                            MessageStatus.QUEUED, MessageStatus.SENDING, MessageStatus.RETRYING -> {
-                                Icon(
-                                    imageVector = Icons.Default.HourglassTop,
-                                    contentDescription = "Sending",
-                                    tint = metaColor,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                            }
-                            MessageStatus.FAILED -> {
-                                Text("• Failed", fontSize = 10.sp, color = TrailMeshColors.EmergencyRed)
-                            }
-                        }
+                        MessageDeliveryStatus(
+                            status = message.status,
+                            metaColor = metaColor
+                        )
                     }
                 }
             }
+        }
+    }
+}
+
+private data class DeliveryStatusVisual(
+    val icon: ImageVector,
+    val description: String,
+    val label: String?,
+    val tint: Color
+)
+
+@Composable
+private fun MessageDeliveryStatus(status: MessageStatus, metaColor: Color) {
+    val visual = when (status) {
+        MessageStatus.QUEUED -> DeliveryStatusVisual(
+            icon = Icons.Default.Schedule,
+            description = "Queued",
+            label = "Queued",
+            tint = metaColor
+        )
+        MessageStatus.SENDING -> DeliveryStatusVisual(
+            icon = Icons.Default.Check,
+            description = "Sent, awaiting delivery confirmation",
+            label = "Sent",
+            tint = metaColor
+        )
+        MessageStatus.FORWARDED -> DeliveryStatusVisual(
+            icon = Icons.Default.Check,
+            description = "Relayed through the mesh",
+            label = "Relayed",
+            tint = metaColor
+        )
+        MessageStatus.RETRYING -> DeliveryStatusVisual(
+            icon = Icons.Default.Sync,
+            description = "Retrying delivery",
+            label = "Retrying",
+            tint = metaColor
+        )
+        MessageStatus.DELIVERED -> DeliveryStatusVisual(
+            icon = Icons.Default.DoneAll,
+            description = "Delivered",
+            label = null,
+            tint = TrailMeshColors.NatureGreenPrimary
+        )
+        MessageStatus.FAILED -> DeliveryStatusVisual(
+            icon = Icons.Default.ErrorOutline,
+            description = "Not delivered",
+            label = "Failed",
+            tint = TrailMeshColors.EmergencyRed
+        )
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Icon(
+            imageVector = visual.icon,
+            contentDescription = visual.description,
+            tint = visual.tint,
+            modifier = Modifier.size(13.dp)
+        )
+        visual.label?.let { label ->
+            Text(
+                text = label,
+                fontSize = 10.sp,
+                color = visual.tint,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }
