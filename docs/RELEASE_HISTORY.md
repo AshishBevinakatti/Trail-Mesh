@@ -7,7 +7,40 @@ This document tracks all Over-The-Air (OTA) releases published to the public rel
 
 ## Published Releases
 
-### TrailMesh v1.4.1 (Current Latest Release)
+### TrailMesh v1.5.0 (Current Latest Release)
+
+| Attribute | Value |
+|:----------|:------|
+| **Release Tag** | `v1.5.0` |
+| **Release Name** | `TrailMesh 1.5.0` |
+| **Published Date** | 2026-11-02 |
+| **Package ID** | `com.example.mini_project` |
+| **Version Code** | `9` |
+| **Version Name** | `1.5.0` |
+| **Min SDK / Target SDK** | `26` / `37` |
+| **Release URL** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/tag/v1.5.0 |
+| **APK Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.5.0/trailmesh.apk |
+| **Metadata Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.5.0/update.json |
+| **Checksum Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.5.0/trailmesh.apk.sha256 |
+| **APK SHA-256 Digest** | `512ef6b81e1a7cda8a7793aab97147149048dcf43fb7ac6d3490cac2ee6fd7f3` |
+| **Signing Certificate SHA-256** | `5C:94:E6:5A:73:2B:36:62:C4:C1:C7:16:5C:D3:13:08:31:AA:95:EE:FF:92:CE:B7:BB:C1:FF:E5:23:91:AC:BD` |
+
+#### Published Metadata (`update.json`):
+```json
+{
+  "versionName": "1.5.0",
+  "versionCode": 9,
+  "apkFileName": "trailmesh.apk",
+  "releaseNotes": "- Fixed Chat Delivery Status (#2): Live tracking for Queued, Sent, Relayed, Retrying, Delivered, and Failed states\n- Broadcast Checkmark Disambiguation: Group broadcasts show single-tick Sent instead of false Delivered double-tick\n- Instant 1-Second Emergency SOS (#4): Fast-path connectionless BLE beacon detection alerts nearby devices in < 300ms without GATT connection delays\n- Direct Parallel SOS Dispatch: Emergency packets bypass scheduler queues and broadcast simultaneously across all reachable nodes\n- Reactive Status Pipeline: Real-time UI updates via shared flow and atomic state flow mapping",
+  "minimumSupportedVersionCode": 1,
+  "forceUpdate": false,
+  "apkSha256": "512ef6b81e1a7cda8a7793aab97147149048dcf43fb7ac6d3490cac2ee6fd7f3"
+}
+```
+
+---
+
+### TrailMesh v1.4.1
 
 | Attribute | Value |
 |:----------|:------|
