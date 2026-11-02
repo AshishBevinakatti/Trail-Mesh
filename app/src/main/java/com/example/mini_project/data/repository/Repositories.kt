@@ -22,6 +22,15 @@ import com.example.mini_project.domain.model.SosAcknowledgement
 import com.example.mini_project.domain.model.SosIncident
 import com.example.mini_project.domain.model.TransferStatus
 import com.example.mini_project.domain.model.Trek
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+
+/** Emitted whenever a persisted message changes delivery state. */
+data class MessageStatusUpdate(
+    val messageId: String,
+    val status: MessageStatus
+)
 
 class TrekRepository(private val database: TrailMeshDatabase) {
     fun saveTrek(trek: Trek) {
@@ -92,6 +101,13 @@ class PeerRepository(private val database: TrailMeshDatabase) {
 }
 
 open class MessageRepository(private val database: TrailMeshDatabase? = null) {
+    private val _statusUpdates = MutableSharedFlow<MessageStatusUpdate>(extraBufferCapacity = 64)
+    val statusUpdates: SharedFlow<MessageStatusUpdate> = _statusUpdates.asSharedFlow()
+
+    private fun publishStatus(messageId: String, status: MessageStatus) {
+        _statusUpdates.tryEmit(MessageStatusUpdate(messageId, status))
+    }
+
     open fun saveMessage(message: Message) {
         database?.messageDao?.insertOrUpdate(MessageEntity.fromDomain(message))
     }
@@ -130,6 +146,7 @@ open class MessageRepository(private val database: TrailMeshDatabase? = null) {
 
     open fun updateMessageStatus(messageId: String, status: MessageStatus, retryIncrement: Boolean = false) {
         database?.messageDao?.updateMessageStatus(messageId, status.name, retryIncrement)
+        publishStatus(messageId, status)
     }
 
     /** Manual resend: back to QUEUED with a fresh retry budget, keeping position. */
@@ -137,6 +154,7 @@ open class MessageRepository(private val database: TrailMeshDatabase? = null) {
         val current = getMessage(messageId) ?: return null
         if (!current.isOutgoing) return null
         database?.messageDao?.resetMessageForRetry(messageId)
+        publishStatus(messageId, MessageStatus.QUEUED)
         return current.copy(status = MessageStatus.QUEUED, retryCount = 0)
     }
 
@@ -154,6 +172,7 @@ open class MessageRepository(private val database: TrailMeshDatabase? = null) {
             )
             database.messageDao.updateMessageStatus(messageId, MessageStatus.FORWARDED.name)
         }
+        publishStatus(messageId, MessageStatus.FORWARDED)
     }
 
     open fun recordDeliveryAck(messageId: String, destinationId: String, receiverId: String) {
@@ -170,6 +189,7 @@ open class MessageRepository(private val database: TrailMeshDatabase? = null) {
             )
             database.messageDao.updateMessageStatus(messageId, MessageStatus.DELIVERED.name)
         }
+        publishStatus(messageId, MessageStatus.DELIVERED)
     }
 }
 
