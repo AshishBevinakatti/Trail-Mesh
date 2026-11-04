@@ -69,8 +69,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -714,7 +712,7 @@ private fun MessageDeliveryStatus(status: MessageStatus, isBroadcast: Boolean = 
 }
 
 @Composable
-private fun rememberChatBitmap(path: String?): Bitmap? {
+internal fun rememberChatBitmap(path: String?): Bitmap? {
     val bitmap by produceState<Bitmap?>(initialValue = null, path) {
         value = if (path.isNullOrBlank() || !ImageStore.exists(path)) {
             null
@@ -723,42 +721,4 @@ private fun rememberChatBitmap(path: String?): Bitmap? {
         }
     }
     return bitmap
-}
-
-@Composable
-private fun ImageViewerDialog(path: String, onDismiss: () -> Unit) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .clickable { onDismiss() },
-            contentAlignment = Alignment.Center
-        ) {
-            val bitmap = rememberChatBitmap(path)
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = "Photo",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(8.dp)
-                )
-            } else {
-                Text("Photo unavailable", color = Color.White)
-            }
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(12.dp)
-            ) {
-                Text("Close", color = Color.White, fontWeight = FontWeight.Bold)
-            }
-        }
-    }
 }
