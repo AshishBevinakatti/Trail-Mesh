@@ -2,6 +2,8 @@ package com.example.mini_project.data.repository
 
 import com.example.mini_project.data.database.TrailMeshDatabase
 import com.example.mini_project.data.database.entity.AcknowledgementEntity
+import com.example.mini_project.data.database.entity.CheckpointCheckInEntity
+import com.example.mini_project.data.database.entity.CheckpointEntity
 import com.example.mini_project.data.database.entity.ImageTransferEntity
 import com.example.mini_project.data.database.entity.MemberEventEntity
 import com.example.mini_project.data.database.entity.MessageEntity
@@ -11,6 +13,7 @@ import com.example.mini_project.data.database.entity.SosAckEntity
 import com.example.mini_project.data.database.entity.SosIncidentEntity
 import com.example.mini_project.data.database.entity.TrekEntity
 import com.example.mini_project.domain.model.Acknowledgement
+import com.example.mini_project.domain.model.CheckpointCheckIn
 import com.example.mini_project.domain.model.ConnectionState
 import com.example.mini_project.domain.model.ImageTransfer
 import com.example.mini_project.domain.model.MemberEvent
@@ -22,6 +25,7 @@ import com.example.mini_project.domain.model.SosAcknowledgement
 import com.example.mini_project.domain.model.SosIncident
 import com.example.mini_project.domain.model.TransferStatus
 import com.example.mini_project.domain.model.Trek
+import com.example.mini_project.domain.model.TrekCheckpoint
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -320,4 +324,45 @@ class MemberEventRepository(private val database: TrailMeshDatabase) {
     fun resolveDisconnectEvents(trekId: String, actorId: String, timestamp: Long) {
         database.memberEventDao.resolveDisconnectEvents(trekId, actorId, timestamp)
     }
+}
+
+class CheckpointRepository(private val database: TrailMeshDatabase) {
+
+    fun saveCheckpoint(checkpoint: TrekCheckpoint) {
+        database.checkpointDao.insertOrUpdateCheckpoint(CheckpointEntity.fromDomain(checkpoint))
+    }
+
+    fun getCheckpointsForTrek(trekId: String): List<TrekCheckpoint> =
+        database.checkpointDao.getCheckpointsForTrek(trekId).map { it.toDomain() }
+
+    fun getCheckpointById(checkpointId: String): TrekCheckpoint? =
+        database.checkpointDao.getCheckpointById(checkpointId)?.toDomain()
+
+    fun deleteCheckpoint(checkpointId: String) {
+        database.checkpointDao.deleteCheckpoint(checkpointId)
+    }
+
+    fun deleteCheckpointsForTrek(trekId: String) {
+        database.checkpointDao.deleteCheckpointsForTrek(trekId)
+    }
+
+    fun deleteAllCheckpoints() {
+        database.checkpointDao.deleteAllCheckpoints()
+    }
+
+    fun migrateCheckpointsToTrek(oldTrekId: String, newTrekId: String) {
+        database.checkpointDao.migrateCheckpointsToTrek(oldTrekId, newTrekId)
+    }
+
+    fun recordCheckIn(checkIn: CheckpointCheckIn): Boolean =
+        database.checkpointDao.insertCheckIn(CheckpointCheckInEntity.fromDomain(checkIn))
+
+    fun getCheckInsForCheckpoint(checkpointId: String): List<CheckpointCheckIn> =
+        database.checkpointDao.getCheckInsForCheckpoint(checkpointId).map { it.toDomain() }
+
+    fun getCheckInsForTrek(trekId: String): List<CheckpointCheckIn> =
+        database.checkpointDao.getCheckInsForTrek(trekId).map { it.toDomain() }
+
+    fun hasHikerCheckedIn(checkpointId: String, hikerId: String): Boolean =
+        database.checkpointDao.hasHikerCheckedIn(checkpointId, hikerId)
 }
