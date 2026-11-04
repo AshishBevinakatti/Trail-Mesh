@@ -57,10 +57,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mini_project.domain.geo.GeoDistance
+import com.example.mini_project.domain.geo.HopDistanceCalculator
+import com.example.mini_project.domain.geo.MeshPathDistance
 import com.example.mini_project.domain.geo.PeerDistance
 import com.example.mini_project.domain.geo.PeerDistanceDisplay
 import com.example.mini_project.domain.model.Peer
 import com.example.mini_project.domain.model.ProximityLevel
+import com.example.mini_project.domain.model.Route
 import com.example.mini_project.domain.model.SharedLocation
 import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.components.ProximityBadge
@@ -85,14 +88,33 @@ fun NearbyPeersScreen(
     val isScanning by viewModel.isScanning.collectAsState()
     val activeTrekId by viewModel.userPreferences.activeTrekIdFlow.collectAsState()
     val myLocation by viewModel.myLocation.collectAsState()
+    val peerRoutes by viewModel.peerRoutes.collectAsState()
     val locationSharingEnabled by viewModel.userPreferences.locationSharingEnabledFlow.collectAsState()
     val locationStatus by viewModel.locationStatus.collectAsState()
+    val localNodeId = viewModel.localNodeId
 
     // Keep relative timestamps ("12s ago") moving even when no packet arrives.
     val now by produceState(initialValue = System.currentTimeMillis()) {
         while (true) {
             value = System.currentTimeMillis()
             delay(5_000L)
+        }
+    }
+
+    // GPS distance for every hop of every hiker's current BFS route. Routes are
+    // recomputed by the ViewModel only when the topology changes; this block
+    // only recomputes when positions or freshness change.
+    val pathDistances = remember(peers, peerRoutes, myLocation, now, localNodeId) {
+        val locations = buildMap<String, SharedLocation?> {
+            put(localNodeId, myLocation)
+            peers.forEach { peer -> put(peer.peerId, peer.location) }
+        }
+        peers.associate { peer ->
+            val route = peerRoutes[peer.peerId]
+                ?: if (peer.isDirectlyConnected) Route.direct(localNodeId, peer.peerId) else null
+            peer.peerId to route?.let {
+                HopDistanceCalculator.calculate(it.path, locations, now)
+            }
         }
     }
 
@@ -317,6 +339,7 @@ fun NearbyPeersScreen(
                         peers = peers,
                         myLocation = myLocation,
                         now = now,
+                        pathDistances = pathDistances,
                         onNodeClick = { peerId -> onChatWithPeer(peerId) }
                     )
                 }
@@ -360,6 +383,7 @@ fun NearbyPeersScreen(
                                 peer = peer,
                                 myLocation = myLocation,
                                 now = now,
+                                pathDistance = pathDistances[peer.peerId],
                                 onChat = { onChatWithPeer(peer.peerId) },
                                 onRoute = { onViewRouteToPeer(peer.peerId) }
                             )
@@ -486,6 +510,7 @@ private fun RadarVisualizer(
     peers: List<Peer>,
     myLocation: SharedLocation?,
     now: Long,
+    pathDistances: Map<String, MeshPathDistance?>,
     onNodeClick: (String) -> Unit
 ) {
     val gpsLocations = peers.mapNotNull { peer ->
@@ -646,11 +671,13 @@ private fun RadarVisualizer(
                             fontWeight = FontWeight.Bold,
                             color = TrailMeshColors.TextDark
                         )
+                        val hopCount = pathDistances[peer.peerId]?.hopCount ?: 0
+                        val hopSuffix = if (hopCount > 1) " • $hopCount hops" else ""
                         Text(
                             text = if (distanceLabel.isGps) {
-                                "${distanceLabel.label} away"
+                                "${distanceLabel.label} away$hopSuffix"
                             } else {
-                                "Signal: ${distanceLabel.label}"
+                                "Signal: ${distanceLabel.label}$hopSuffix"
                             },
                             fontSize = 10.sp,
                             color = if (distanceLabel.isGps) {
@@ -679,6 +706,7 @@ private fun HikerRadarListRow(
     peer: Peer,
     myLocation: SharedLocation?,
     now: Long,
+    pathDistance: MeshPathDistance?,
     onChat: () -> Unit,
     onRoute: () -> Unit
 ) {
@@ -688,6 +716,8 @@ private fun HikerRadarListRow(
         fallback = peer.proximity,
         now = now
     )
+    val hopCount = pathDistance?.hopCount ?: 0
+    val isMultiHop = hopCount > 1
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -734,43 +764,96 @@ private fun HikerRadarListRow(
                         modifier = Modifier.size(13.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    val linkType = when {
-                        peer.isDirectlyConnected -> "Connected"
-                        peer.rssi != 0 -> "Direct BLE"
-                        else -> "Multi-hop"
+                    val linkText = when {
+                        isMultiHop -> "$hopCount hops via mesh"
+                        peer.isDirectlyConnected -> "${peer.rssi} dBm • Connected"
+                        peer.rssi != 0 -> "${peer.rssi} dBm • Direct BLE"
+                        else -> "Multi-hop • route pending"
                     }
                     Text(
-                        text = "${peer.rssi} dBm • $linkType",
+                        text = linkText,
                         fontSize = 11.sp,
                         color = Color(0xFF5A7578)
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))
-                if (distance.isGps) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.MyLocation,
-                            contentDescription = null,
-                            tint = TrailMeshColors.NatureGreenPrimary,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "${distance.label} away${distance.detail?.let { " • $it" }.orEmpty()}",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = TrailMeshColors.NatureGreenPrimary
-                        )
+                when {
+                    isMultiHop && pathDistance != null && pathDistance.hasAnyGps -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.MyLocation,
+                                contentDescription = null,
+                                tint = TrailMeshColors.NatureGreenPrimary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = pathDistance.summaryLabel(),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TrailMeshColors.NatureGreenPrimary
+                            )
+                        }
+                        val detail = buildString {
+                            pathDistance.straightLineLabel()?.let { append(it) }
+                            pathDistance.worstAccuracyMeters?.let { accuracy ->
+                                if (isNotEmpty()) append(" • ")
+                                append("±$accuracy m")
+                            }
+                        }
+                        if (detail.isNotBlank()) {
+                            Text(
+                                text = detail,
+                                fontSize = 10.sp,
+                                color = Color(0xFF5A7578)
+                            )
+                        }
                     }
-                } else {
-                    ProximityBadge(proximity = peer.proximity)
-                    if (distance.isStale) {
+                    isMultiHop -> {
+                        ProximityBadge(proximity = peer.proximity)
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Shared location is stale",
+                            text = "GPS off on relays • signal only",
                             fontSize = 10.sp,
                             color = Color(0xFF8A9A9B)
                         )
+                    }
+                    peer.rssi == 0 && pathDistance == null -> {
+                        ProximityBadge(proximity = peer.proximity)
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Route still forming • signal only",
+                            fontSize = 10.sp,
+                            color = Color(0xFF8A9A9B)
+                        )
+                    }
+                    distance.isGps -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.MyLocation,
+                                contentDescription = null,
+                                tint = TrailMeshColors.NatureGreenPrimary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "${distance.label} away${distance.detail?.let { " • $it" }.orEmpty()}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TrailMeshColors.NatureGreenPrimary
+                            )
+                        }
+                    }
+                    else -> {
+                        ProximityBadge(proximity = peer.proximity)
+                        if (distance.isStale) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Shared location is stale",
+                                fontSize = 10.sp,
+                                color = Color(0xFF8A9A9B)
+                            )
+                        }
                     }
                 }
             }

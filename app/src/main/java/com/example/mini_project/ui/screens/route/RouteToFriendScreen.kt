@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -39,8 +40,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.mini_project.domain.geo.GeoDistance
+import com.example.mini_project.domain.geo.HopDistanceCalculator
 import com.example.mini_project.domain.geo.PeerDistance
 import com.example.mini_project.domain.model.Route
+import com.example.mini_project.domain.model.SharedLocation
 import com.example.mini_project.ui.MainViewModel
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
@@ -51,6 +55,7 @@ import com.example.mini_project.R
 import com.example.mini_project.ui.components.TrailMeshTopBar
 import com.example.mini_project.ui.theme.TrailMeshColors
 import com.example.mini_project.ui.theme.TrailMeshShapes
+import kotlinx.coroutines.delay
 
 @Composable
 fun RouteToFriendScreen(
@@ -65,7 +70,17 @@ fun RouteToFriendScreen(
     val activeTrekName by viewModel.userPreferences.activeTrekNameFlow.collectAsState()
     val peers by viewModel.peers.collectAsState()
     val routes by viewModel.routes.collectAsState()
+    val peerRoutes by viewModel.peerRoutes.collectAsState()
     val myLocation by viewModel.myLocation.collectAsState()
+
+    // Keep relative fix ages and 60-second freshness honest while this screen
+    // stays open, even when no new location packet arrives.
+    val now by produceState(initialValue = System.currentTimeMillis()) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(5_000L)
+        }
+    }
 
     var selectedPeerId by remember { mutableStateOf(initialPeerId ?: peers.firstOrNull()?.peerId) }
     val selectedPeer = peers.find { it.peerId == selectedPeerId }
@@ -73,18 +88,33 @@ fun RouteToFriendScreen(
         PeerDistance.resolve(
             myLocation = myLocation,
             peerLocation = peer.location,
-            fallback = peer.proximity
+            fallback = peer.proximity,
+            now = now
         )
     }
 
-    // Resolve route for selected peer
-    val activeRoute = remember(selectedPeerId, routes, peers) {
-        if (selectedPeerId == null) null
-        else {
-            routes.find { it.destination == selectedPeerId && it.isValid }
-                ?: if (selectedPeer?.isDirectlyConnected == true) {
-                    Route.direct(localNodeId, selectedPeer.peerId)
-                } else null
+    // Resolve the freshest BFS route for the selected peer. The stored route
+    // list is only a fallback: it is refreshed on discovery/loss, while
+    // peerRoutes follows every topology gossip update.
+    val activeRoute = remember(selectedPeerId, peerRoutes, routes, peers) {
+        selectedPeerId?.let { id ->
+            peerRoutes[id]
+                ?: routes.find { it.destination == id && it.isValid }
+                ?: selectedPeer?.takeIf { it.isDirectlyConnected }?.let {
+                    Route.direct(localNodeId, it.peerId)
+                }
+        }
+    }
+
+    // Per-hop GPS distances for the resolved path. A relay that does not share
+    // location makes only its own leg unknown; the rest stay visible.
+    val pathDistance = remember(activeRoute, peers, myLocation, localNodeId, now) {
+        activeRoute?.let { route ->
+            val locations = buildMap<String, SharedLocation?> {
+                put(localNodeId, myLocation)
+                peers.forEach { peer -> put(peer.peerId, peer.location) }
+            }
+            HopDistanceCalculator.calculate(route.path, locations, now)
         }
     }
 
@@ -163,7 +193,7 @@ fun RouteToFriendScreen(
                             border = androidx.compose.foundation.BorderStroke(1.dp, TrailMeshColors.NatureGreenPrimary.copy(alpha = 0.4f))
                         ) {
                             Text(
-                                text = "⚠️ BLE MESH ROUTING PATH: Shows wireless packet relay hops between nodes, NOT a physical walking trail.",
+                                text = "⚠️ BLE MESH ROUTING PATH: Wireless relay hops, not a walking trail. Hop distances are straight-line GPS estimates.",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = TrailMeshColors.NatureGreenPrimary,
@@ -178,23 +208,46 @@ fun RouteToFriendScreen(
                             color = TrailMeshColors.TextDark
                         )
 
+                        if (pathDistance != null && hopCount > 1) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = buildString {
+                                    append(pathDistance.summaryLabel())
+                                    pathDistance.straightLineLabel()?.let { append(" • $it") }
+                                },
+                                fontSize = 12.sp,
+                                color = Color(0xFF5A7578)
+                            )
+                        }
+
                         Spacer(modifier = Modifier.height(18.dp))
 
                         if (activeRoute != null && activeRoute.path.isNotEmpty()) {
-                            activeRoute.path.forEachIndexed { index, nodeId ->
-                                val isFirst = index == 0
-                                val isLast = index == activeRoute.path.size - 1
-
-                                val nodeName = when {
+                            val nodeNames = activeRoute.path.map { nodeId ->
+                                when {
                                     nodeId == localNodeId -> "$localDisplayName (You)"
                                     nodeId == selectedPeer.peerId -> targetName
                                     else -> peers.find { it.peerId == nodeId }?.displayName ?: "Relay (${nodeId.take(4)})"
                                 }
+                            }
+
+                            activeRoute.path.forEachIndexed { index, _ ->
+                                val isFirst = index == 0
+                                val isLast = index == activeRoute.path.size - 1
+
+                                val leg = pathDistance?.legs?.getOrNull(index - 1)
+                                val previousName = if (index == 1) "you" else nodeNames.getOrNull(index - 1)
+                                val legText = when {
+                                    isFirst -> null
+                                    leg == null -> "Route leg pending"
+                                    leg.hasGps -> "${GeoDistance.formatDistance(leg.meters!!)} from $previousName"
+                                    else -> "GPS off on this leg"
+                                }
 
                                 val nodeSubtitle = when {
                                     isFirst -> activeTrekName ?: "Local Origin"
-                                    isLast -> "$hopCount hop${if (hopCount > 1) "s" else ""} • ${selectedDistance?.label ?: selectedPeer.proximity.label}"
-                                    else -> "$index hop${if (index > 1) "s" else ""} • Relay"
+                                    isLast -> "$hopCount hop${if (hopCount > 1) "s" else ""} • ${legText ?: "route pending"}"
+                                    else -> legText ?: "Relay"
                                 }
 
                                 val dotColor = when {
@@ -204,7 +257,7 @@ fun RouteToFriendScreen(
                                 }
 
                                 TimelineNodeItem(
-                                    name = nodeName,
+                                    name = nodeNames[index],
                                     subtitle = nodeSubtitle,
                                     dotColor = dotColor,
                                     isLast = isLast

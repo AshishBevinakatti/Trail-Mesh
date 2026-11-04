@@ -92,6 +92,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -285,6 +286,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Dynamic network graph adjacency list: NodeId -> Set of direct neighbor NodeIds
     private val _adjacencyList = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
     val adjacencyList: StateFlow<Map<String, Set<String>>> = _adjacencyList.asStateFlow()
+
+    /**
+     * Fresh BFS route to every node currently in the topology graph.
+     *
+     * Recomputed only when the graph changes, not on every RSSI beacon, so the
+     * Hikers list can show hop counts and per-hop GPS distances cheaply.
+     */
+    val peerRoutes: StateFlow<Map<String, Route>> = _adjacencyList
+        .map { snapshot ->
+            snapshot.keys
+                .asSequence()
+                .filter { it != localNodeId }
+                .mapNotNull { peerId ->
+                    BfsRouter.findShortestRoute(topologyGraph, localNodeId, peerId)
+                        ?.let { peerId to it }
+                }
+                .toMap()
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     private val _activeConnectionsCount = MutableStateFlow(0)
     val activeConnectionsCount: StateFlow<Int> = _activeConnectionsCount.asStateFlow()
