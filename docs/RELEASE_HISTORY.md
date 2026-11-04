@@ -7,7 +7,41 @@ This document tracks all Over-The-Air (OTA) releases published to the public rel
 
 ## Published Releases
 
-### TrailMesh v1.6.1 (Current Latest Release)
+### TrailMesh v1.7.0 (Current Latest Release)
+
+| Attribute | Value |
+|:----------|:------|
+| **Release Tag** | `v1.7.0` |
+| **Release Name** | `TrailMesh 1.7.0` |
+| **Published Date** | 2026-11-04 |
+| **Package ID** | `com.example.mini_project` |
+| **Version Code** | `12` |
+| **Version Name** | `1.7.0` |
+| **Min SDK / Target SDK** | `26` / `37` |
+| **Public Release URL** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/tag/v1.7.0 |
+| **Private Release URL** | https://github.com/AshishBevinakatti/Mini-project/releases/tag/v1.7.0 |
+| **APK Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.7.0/trailmesh.apk |
+| **Metadata Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.7.0/update.json |
+| **Checksum Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.7.0/trailmesh.apk.sha256 |
+| **APK SHA-256 Digest** | `6ede946a205b2b190d66140e9e96340b628d3c6034835d15e10bd753c1dcca19` |
+| **Signing Certificate SHA-256** | `5C:94:E6:5A:73:2B:36:62:C4:C1:C7:16:5C:D3:13:08:31:AA:95:EE:FF:92:CE:B7:BB:C1:FF:E5:23:91:AC:BD` |
+
+#### Published Metadata (`update.json`):
+```json
+{
+  "versionName": "1.7.0",
+  "versionCode": 12,
+  "apkFileName": "trailmesh.apk",
+  "releaseNotes": "- Chat Photo Viewer Zoom & Save (#3): Pinch to zoom from 1x to 4x, drag to pan, and double-tap to toggle zoom\n- Save Photos to Gallery (#3): New download button saves the original chat photo to Pictures/TrailMesh\n- Smart Viewer Controls: Tap to close at normal zoom; when zoomed, the photo stays open so you don't lose your place\n- Modern & Legacy Storage: No permission needed on Android 10+; Android 8-9 asks once and refreshes the gallery\n- Fresher GPS Peer Distances (#13): Location updates refresh every 12 seconds with 60-second freshness and 10-second broadcasts\n- Mixed GPS/Signal Radar: Metre rings appear when at least one hiker shares GPS; other hikers are clearly labelled as signal estimates\n- Preserved offline BLE mesh routing, multi-hop relay, trek chats, and Emergency SOS",
+  "minimumSupportedVersionCode": 1,
+  "forceUpdate": false,
+  "apkSha256": "6ede946a205b2b190d66140e9e96340b628d3c6034835d15e10bd753c1dcca19"
+}
+```
+
+---
+
+### TrailMesh v1.6.1
 
 | Attribute | Value |
 |:----------|:------|
