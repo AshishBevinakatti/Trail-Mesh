@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.mini_project.domain.geo.PeerDistance
 import com.example.mini_project.domain.model.Route
 import com.example.mini_project.ui.MainViewModel
 import androidx.compose.foundation.Image
@@ -64,9 +65,17 @@ fun RouteToFriendScreen(
     val activeTrekName by viewModel.userPreferences.activeTrekNameFlow.collectAsState()
     val peers by viewModel.peers.collectAsState()
     val routes by viewModel.routes.collectAsState()
+    val myLocation by viewModel.myLocation.collectAsState()
 
     var selectedPeerId by remember { mutableStateOf(initialPeerId ?: peers.firstOrNull()?.peerId) }
     val selectedPeer = peers.find { it.peerId == selectedPeerId }
+    val selectedDistance = selectedPeer?.let { peer ->
+        PeerDistance.resolve(
+            myLocation = myLocation,
+            peerLocation = peer.location,
+            fallback = peer.proximity
+        )
+    }
 
     // Resolve route for selected peer
     val activeRoute = remember(selectedPeerId, routes, peers) {
@@ -184,7 +193,7 @@ fun RouteToFriendScreen(
 
                                 val nodeSubtitle = when {
                                     isFirst -> activeTrekName ?: "Local Origin"
-                                    isLast -> "$hopCount hop${if (hopCount > 1) "s" else ""} • ${selectedPeer.proximity.name.lowercase().replaceFirstChar { it.uppercase() }}"
+                                    isLast -> "$hopCount hop${if (hopCount > 1) "s" else ""} • ${selectedDistance?.label ?: selectedPeer.proximity.label}"
                                     else -> "$index hop${if (index > 1) "s" else ""} • Relay"
                                 }
 
@@ -210,7 +219,7 @@ fun RouteToFriendScreen(
                             )
                             TimelineNodeItem(
                                 name = targetName,
-                                subtitle = "1 hop • Direct BLE connection",
+                                subtitle = "1 hop • ${selectedDistance?.label ?: "Direct BLE connection"}",
                                 dotColor = TrailMeshColors.NatureGreenLight,
                                 isLast = true
                             )

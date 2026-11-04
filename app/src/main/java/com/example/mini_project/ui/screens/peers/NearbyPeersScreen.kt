@@ -1,5 +1,7 @@
 package com.example.mini_project.ui.screens.peers
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.SignalCellularAlt
@@ -31,10 +34,12 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,15 +48,23 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.mini_project.domain.geo.GeoDistance
+import com.example.mini_project.domain.geo.PeerDistance
+import com.example.mini_project.domain.geo.PeerDistanceDisplay
 import com.example.mini_project.domain.model.Peer
+import com.example.mini_project.domain.model.ProximityLevel
+import com.example.mini_project.domain.model.SharedLocation
 import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.components.ProximityBadge
 import com.example.mini_project.ui.components.TrailMeshTopBar
+import com.example.mini_project.ui.screens.permissions.PermissionUtils
 import com.example.mini_project.ui.theme.TrailMeshColors
 import com.example.mini_project.ui.theme.TrailMeshShapes
+import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -66,15 +79,44 @@ fun NearbyPeersScreen(
     val peers = rawPeers.filter { !viewModel.peerManager.isSelfNode(it.peerId) }
     val isScanning by viewModel.isScanning.collectAsState()
     val activeTrekId by viewModel.userPreferences.activeTrekIdFlow.collectAsState()
+    val myLocation by viewModel.myLocation.collectAsState()
+    val locationSharingEnabled by viewModel.userPreferences.locationSharingEnabledFlow.collectAsState()
+    val locationStatus by viewModel.locationStatus.collectAsState()
+
+    // Keep relative timestamps ("12s ago") moving even when no packet arrives.
+    val now by produceState(initialValue = System.currentTimeMillis()) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(5_000L)
+        }
+    }
+
+    val localLocationFresh = myLocation?.isFresh(now) == true
+    val allPeersShareGps = peers.isNotEmpty() && peers.all { it.location?.isFresh(now) == true }
 
     var isRadarView by remember { mutableStateOf(true) }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants.values.any { it } || viewModel.hasLocationPermission()
+        if (granted) viewModel.setLocationSharingEnabled(true)
+        else viewModel.onLocationPermissionDenied()
+    }
+
+    fun enableLocationSharing() {
+        if (viewModel.hasLocationPermission()) {
+            viewModel.setLocationSharingEnabled(true)
+        } else {
+            locationPermissionLauncher.launch(PermissionUtils.getLocationPermissions())
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(TrailMeshColors.CreamPrimary)
     ) {
-        // Top App Bar
         TrailMeshTopBar(
             title = "Nearby Hikers",
             onBackClick = onBackClick
@@ -132,8 +174,31 @@ fun NearbyPeersScreen(
                 }
             }
 
+            if (!locationSharingEnabled) {
+                LocationSharingBanner(
+                    title = if (activeTrekId == null) "Join a trek to see distance" else "See real distance",
+                    message = if (activeTrekId == null) {
+                        "Location sharing works inside an active trek."
+                    } else {
+                        "Share your GPS with the active trek. It is never sent to the internet."
+                    },
+                    actionLabel = if (activeTrekId == null) null else "Enable",
+                    onAction = ::enableLocationSharing
+                )
+            } else if (!localLocationFresh) {
+                LocationSharingBanner(
+                    title = if (myLocation == null) "Waiting for GPS fix" else "GPS fix is stale",
+                    message = if (myLocation == null) {
+                        locationStatus ?: "Move outdoors for a better location fix."
+                    } else {
+                        "Waiting for a fresh fix. Distances are temporarily hidden."
+                    },
+                    actionLabel = null,
+                    onAction = {}
+                )
+            }
+
             if (isRadarView) {
-                // Circular Concentric Radar Canvas (Screen 6 design)
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -142,11 +207,12 @@ fun NearbyPeersScreen(
                 ) {
                     RadarVisualizer(
                         peers = peers,
+                        myLocation = myLocation,
+                        now = now,
                         onNodeClick = { peerId -> onChatWithPeer(peerId) }
                     )
                 }
             } else {
-                // List View (Cards for each hiker)
                 if (peers.isEmpty()) {
                     Box(
                         modifier = Modifier
@@ -170,7 +236,7 @@ fun NearbyPeersScreen(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Companions will appear when within Bluetooth range (~30m).",
+                                text = "Companions will appear when within Bluetooth range.",
                                 fontSize = 12.sp,
                                 color = Color(0xFF8A9A9B)
                             )
@@ -184,6 +250,8 @@ fun NearbyPeersScreen(
                         items(peers) { peer ->
                             HikerRadarListRow(
                                 peer = peer,
+                                myLocation = myLocation,
+                                now = now,
                                 onChat = { onChatWithPeer(peer.peerId) },
                                 onRoute = { onViewRouteToPeer(peer.peerId) }
                             )
@@ -229,7 +297,14 @@ fun NearbyPeersScreen(
                             color = TrailMeshColors.TextDark
                         )
                         Text(
-                            text = if (isScanning) "Updating via Bluetooth Low Energy..." else "Radio Standby",
+                            text = when {
+                                !locationSharingEnabled -> "Signal estimate • location sharing off"
+                                !localLocationFresh -> "GPS fix unavailable • signal estimate"
+                                localLocationFresh && !allPeersShareGps ->
+                                    "GPS distance for sharing hikers • signal fallback"
+                                isScanning -> "GPS distance active • updating via Bluetooth Low Energy…"
+                                else -> "GPS distance active • radio standby"
+                            },
                             fontSize = 12.sp,
                             color = Color(0xFF5A7578)
                         )
@@ -241,18 +316,102 @@ fun NearbyPeersScreen(
 }
 
 @Composable
+private fun LocationSharingBanner(
+    title: String,
+    message: String,
+    actionLabel: String?,
+    onAction: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = TrailMeshShapes.CardMedium,
+        colors = CardDefaults.cardColors(containerColor = TrailMeshColors.MintSoft.copy(alpha = 0.55f)),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            TrailMeshColors.NatureGreenPrimary.copy(alpha = 0.25f)
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Default.MyLocation,
+                contentDescription = null,
+                tint = TrailMeshColors.NatureGreenPrimary,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TrailMeshColors.TextDark
+                )
+                Text(
+                    text = message,
+                    fontSize = 11.sp,
+                    color = Color(0xFF5A7578)
+                )
+            }
+            if (actionLabel != null) {
+                TextButton(onClick = onAction) {
+                    Text(
+                        text = actionLabel,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TrailMeshColors.NatureGreenPrimary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun RadarVisualizer(
     peers: List<Peer>,
+    myLocation: SharedLocation?,
+    now: Long,
     onNodeClick: (String) -> Unit
 ) {
+    val gpsLocations = peers.mapNotNull { peer ->
+        peer.location?.takeIf { it.isFresh(now) }
+    }
+    // Meter-labeled rings are only honest when every plotted peer has a fresh
+    // shared position. With a mixed group we fall back to signal bands.
+    val gpsMode = myLocation?.isFresh(now) == true &&
+        peers.isNotEmpty() &&
+        gpsLocations.size == peers.size
+    val radarRange = if (gpsMode && myLocation != null) {
+        val furthest = gpsLocations.maxOf { GeoDistance.haversineMeters(myLocation, it) }
+        maxOf(200.0, furthest * 1.2).coerceAtMost(5_000.0)
+    } else {
+        0.0
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
             val maxRadius = minOf(size.width, size.height) * 0.44f
 
-            // 3 Concentric Radar Rings
             val ringCount = 3
             val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+            val labels = if (gpsMode) {
+                (1..ringCount).map { index ->
+                    GeoDistance.formatDistance(radarRange * index / ringCount)
+                }
+            } else {
+                listOf("Nearby", "Mid-range", "Distant")
+            }
+            val labelPaint = android.graphics.Paint().apply {
+                isAntiAlias = true
+                color = android.graphics.Color.argb(170, 90, 117, 120)
+                textSize = 10.sp.toPx()
+            }
 
             for (i in 1..ringCount) {
                 val r = maxRadius * (i.toFloat() / ringCount)
@@ -262,9 +421,14 @@ private fun RadarVisualizer(
                     center = center,
                     style = Stroke(width = 1.5f, pathEffect = if (i == 2) dashEffect else null)
                 )
+                drawContext.canvas.nativeCanvas.drawText(
+                    labels[i - 1],
+                    center.x + 6.dp.toPx(),
+                    center.y - r + 12.dp.toPx(),
+                    labelPaint
+                )
             }
 
-            // Crosshair lines
             drawLine(
                 color = Color(0xFF9DB8BC).copy(alpha = 0.5f),
                 start = Offset(center.x - maxRadius, center.y),
@@ -279,7 +443,6 @@ private fun RadarVisualizer(
             )
         }
 
-        // Center Node: "You" (Green circle with hiker icon)
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -296,21 +459,45 @@ private fun RadarVisualizer(
             )
         }
 
-        // Surrounding Hiker Nodes plotted around radar
         peers.forEachIndexed { index, peer ->
-            // Distribute around radar circle with varied radius and angle
-            val angle = (2 * Math.PI * index / maxOf(peers.size, 1)) - (Math.PI / 4)
-            val radiusFactor = when {
-                peer.rssi > -65 -> 0.35f
-                peer.rssi > -80 -> 0.65f
-                else -> 0.88f
+            val local = myLocation
+            val peerLocation = peer.location?.takeIf { it.isFresh(now) }
+            val useGps = gpsMode && local != null && peerLocation != null
+            val distanceLabel = PeerDistance.resolve(
+                myLocation = myLocation,
+                peerLocation = peer.location,
+                fallback = peer.proximity,
+                now = now
+            )
+
+            val fallbackAngle = (2 * Math.PI * index / maxOf(peers.size, 1)) - (Math.PI / 4)
+            val gpsAngle = if (useGps) {
+                Math.toRadians(GeoDistance.bearingDegrees(local!!, peerLocation!!))
+            } else {
+                fallbackAngle
+            }
+            val radiusFactor = if (useGps) {
+                (GeoDistance.haversineMeters(local!!, peerLocation!!) / radarRange)
+                    .coerceIn(0.12, 0.98)
+                    .toFloat()
+            } else {
+                when (peer.proximity) {
+                    ProximityLevel.NEAR -> 0.35f
+                    ProximityLevel.MEDIUM -> 0.65f
+                    ProximityLevel.FAR -> 0.88f
+                    ProximityLevel.UNKNOWN -> 0.60f
+                }
             }
 
-            // Approximate distance text based on RSSI
-            val distLabel = when {
-                peer.rssi > -65 -> "12 m"
-                peer.rssi > -80 -> "28 m"
-                else -> "45 m"
+            val xBias = if (useGps) {
+                0.5f + radiusFactor * 0.40f * sin(gpsAngle).toFloat()
+            } else {
+                0.5f + radiusFactor * 0.40f * cos(gpsAngle).toFloat()
+            }
+            val yBias = if (useGps) {
+                0.5f - radiusFactor * 0.40f * cos(gpsAngle).toFloat()
+            } else {
+                0.5f + radiusFactor * 0.40f * sin(gpsAngle).toFloat()
             }
 
             Box(
@@ -318,12 +505,14 @@ private fun RadarVisualizer(
                     .fillMaxSize()
                     .padding(16.dp)
             ) {
-                val xBias = (0.5f + (radiusFactor * 0.40f * cos(angle)).toFloat()).coerceIn(0.1f, 0.9f)
-                val yBias = (0.5f + (radiusFactor * 0.40f * sin(angle)).toFloat()).coerceIn(0.1f, 0.9f)
-
                 Box(
                     modifier = Modifier
-                        .align(androidx.compose.ui.BiasAlignment(xBias * 2 - 1f, yBias * 2 - 1f))
+                        .align(
+                            androidx.compose.ui.BiasAlignment(
+                                (xBias * 2 - 1f).coerceIn(-0.9f, 0.9f),
+                                (yBias * 2 - 1f).coerceIn(-0.9f, 0.9f)
+                            )
+                        )
                         .clickable { onNodeClick(peer.peerId) }
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -349,7 +538,7 @@ private fun RadarVisualizer(
                             color = TrailMeshColors.TextDark
                         )
                         Text(
-                            text = distLabel,
+                            text = distanceLabel.label,
                             fontSize = 10.sp,
                             color = TrailMeshColors.NatureGreenLight,
                             fontWeight = FontWeight.Medium
@@ -364,9 +553,18 @@ private fun RadarVisualizer(
 @Composable
 private fun HikerRadarListRow(
     peer: Peer,
+    myLocation: SharedLocation?,
+    now: Long,
     onChat: () -> Unit,
     onRoute: () -> Unit
 ) {
+    val distance: PeerDistanceDisplay = PeerDistance.resolve(
+        myLocation = myLocation,
+        peerLocation = peer.location,
+        fallback = peer.proximity,
+        now = now
+    )
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = TrailMeshShapes.CardMedium,
@@ -424,7 +622,33 @@ private fun HikerRadarListRow(
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))
-                ProximityBadge(proximity = peer.proximity)
+                if (distance.isGps) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.MyLocation,
+                            contentDescription = null,
+                            tint = TrailMeshColors.NatureGreenPrimary,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "${distance.label} away${distance.detail?.let { " • $it" }.orEmpty()}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = TrailMeshColors.NatureGreenPrimary
+                        )
+                    }
+                } else {
+                    ProximityBadge(proximity = peer.proximity)
+                    if (distance.isStale) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Shared location is stale",
+                            fontSize = 10.sp,
+                            color = Color(0xFF8A9A9B)
+                        )
+                    }
+                }
             }
 
             FilledTonalIconButton(

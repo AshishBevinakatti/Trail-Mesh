@@ -5,6 +5,7 @@ import com.example.mini_project.ble.advertiser.BeaconPayload
 import com.example.mini_project.ble.scanner.DiscoveredBeacon
 import com.example.mini_project.domain.model.ConnectionState
 import com.example.mini_project.domain.model.Peer
+import com.example.mini_project.domain.model.SharedLocation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -164,6 +165,32 @@ class PeerManager(
     fun isGossipFresh(peerId: String): Boolean {
         val seen = gossipSeen[peerId.trim()] ?: return false
         return System.currentTimeMillis() - seen < GOSSIP_FRESHNESS_MS
+    }
+
+    /**
+     * Apply a GPS position received from a peer. Passing null clears it (used
+     * when the peer turns location sharing off). Locations are runtime-only;
+     * they are never written to the peers table.
+     */
+    fun updatePeerLocation(peerId: String, location: SharedLocation?) {
+        val id = peerId.trim()
+        if (id.isBlank() || isSelfNode(id)) return
+        val peer = peerMap[id] ?: return
+        val safeLocation = location?.takeIf { it.canBeUsedForDistance() }
+        if (peer.location == safeLocation) return
+        peerMap[id] = peer.copy(location = safeLocation)
+        publishPeers()
+    }
+
+    fun clearPeerLocations() {
+        var changed = false
+        peerMap.entries.forEach { entry ->
+            if (entry.value.location != null) {
+                entry.setValue(entry.value.copy(location = null))
+                changed = true
+            }
+        }
+        if (changed) publishPeers()
     }
 
     fun updatePeerDisplayName(peerId: String, newName: String) {

@@ -25,7 +25,8 @@ enum class MessageType {
     SOS_ACK,
     SOS_CONTROL,
     MEMBER_EVENT,
-    EMERGENCY_BROADCAST
+    EMERGENCY_BROADCAST,
+    PEER_LOCATION
 }
 
 /** Trek-scoped presence presented on the dashboard. */
@@ -109,11 +110,11 @@ enum class TransferTransport {
     CLASSIC
 }
 
-enum class ProximityLevel {
-    NEAR,       // RSSI > -65 dBm
-    MEDIUM,     // -65 dBm to -85 dBm
-    FAR,        // RSSI < -85 dBm
-    UNKNOWN;
+enum class ProximityLevel(val label: String) {
+    NEAR("Nearby"),       // RSSI > -65 dBm
+    MEDIUM("Mid-range"),  // -65 dBm to -85 dBm
+    FAR("Distant"),       // RSSI < -85 dBm
+    UNKNOWN("Signal unknown");
 
     companion object {
         fun fromRssi(rssi: Int): ProximityLevel = when {

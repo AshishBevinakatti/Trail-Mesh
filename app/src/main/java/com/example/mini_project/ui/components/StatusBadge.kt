@@ -27,10 +27,10 @@ import com.example.mini_project.ui.theme.TrailAmberSoft
 @Composable
 fun ProximityBadge(proximity: ProximityLevel, modifier: Modifier = Modifier) {
     val (bgColor, textColor, label) = when (proximity) {
-        ProximityLevel.NEAR -> Triple(AlpinePineSoft, AlpinePineDark, "NEARBY (~10m)")
-        ProximityLevel.MEDIUM -> Triple(TrailAmberSoft, TrailAmberDark, "MID-RANGE (~25m)")
-        ProximityLevel.FAR -> Triple(FlareRedSoft, FlareRed, "DISTANT (>30m)")
-        ProximityLevel.UNKNOWN -> Triple(SlateGraniteLight, SlateGraniteMuted, "DETECTING")
+        ProximityLevel.NEAR -> Triple(AlpinePineSoft, AlpinePineDark, "NEARBY")
+        ProximityLevel.MEDIUM -> Triple(TrailAmberSoft, TrailAmberDark, "MID-RANGE")
+        ProximityLevel.FAR -> Triple(FlareRedSoft, FlareRed, "DISTANT")
+        ProximityLevel.UNKNOWN -> Triple(SlateGraniteLight, SlateGraniteMuted, "SIGNAL UNKNOWN")
     }
 
     Box(

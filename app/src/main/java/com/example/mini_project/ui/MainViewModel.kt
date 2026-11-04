@@ -19,6 +19,7 @@ import com.example.mini_project.data.repository.RouteRepository
 import com.example.mini_project.data.repository.SosRepository
 import com.example.mini_project.data.repository.TrekRepository
 import com.example.mini_project.domain.conversation.ConversationBuilder
+import com.example.mini_project.domain.geo.GeoDistance
 import com.example.mini_project.domain.model.ConnectionState
 import com.example.mini_project.domain.model.Conversation
 import com.example.mini_project.domain.model.ImageTransfer
@@ -33,6 +34,7 @@ import com.example.mini_project.domain.model.PacketPriority
 import com.example.mini_project.domain.model.Peer
 import com.example.mini_project.domain.model.PeerIdentity
 import com.example.mini_project.domain.model.Route
+import com.example.mini_project.domain.model.SharedLocation
 import com.example.mini_project.domain.model.SosAcknowledgement
 import com.example.mini_project.domain.model.SosAckType
 import com.example.mini_project.domain.model.SosIncident
@@ -46,11 +48,13 @@ import com.example.mini_project.mesh.forwarding.ForwardingResult
 import com.example.mini_project.mesh.forwarding.MessageForwarder
 import com.example.mini_project.mesh.forwarding.StoreAndForwardEngine
 import com.example.mini_project.mesh.peer.PeerManager
+import com.example.mini_project.mesh.presence.LocationProtocol
 import com.example.mini_project.mesh.presence.MemberEventProtocol
 import com.example.mini_project.mesh.presence.PresenceEvaluator
 import com.example.mini_project.mesh.recovery.RouteRecoveryEngine
 import com.example.mini_project.mesh.routing.BfsRouter
 import com.example.mini_project.mesh.topology.TopologyGraph
+import com.example.mini_project.location.LocationTracker
 import com.example.mini_project.resource.battery.BatteryOptimizer
 import com.example.mini_project.resource.battery.PowerMode
 import com.example.mini_project.security.CryptoManager
@@ -143,6 +147,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         get() = sosManager.isLocalSosActive
 
     val peerManager = PeerManager(localNodeId = localNodeId, scope = viewModelScope)
+
+    private val _myLocation = MutableStateFlow<SharedLocation?>(null)
+    val myLocation: StateFlow<SharedLocation?> = _myLocation.asStateFlow()
+
+    private val _locationStatus = MutableStateFlow<String?>(null)
+    val locationStatus: StateFlow<String?> = _locationStatus.asStateFlow()
+
+    private val locationTracker = LocationTracker(
+        context = application,
+        onLocation = { location ->
+            if (userPreferences.isLocationSharingEnabled()) {
+                _myLocation.value = location
+                _locationStatus.value = "Sharing with active trek"
+                broadcastLocationIfEnabled()
+            }
+        },
+        onStatus = { status ->
+            if (userPreferences.isLocationSharingEnabled()) {
+                _locationStatus.value = status
+            }
+        }
+    )
+
+    private var lastLocationBroadcastAt = 0L
+    private var lastBroadcastLocation: SharedLocation? = null
+
     val topologyGraph = TopologyGraph()
     val duplicateFilter = DuplicatePacketFilter()
     val batteryOptimizer = BatteryOptimizer(application)
@@ -355,9 +385,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             bleManager = bleManager
         )
         messageForwarder.onMessageDeliveredLocally = { message ->
-            // Image chunks are handled by the reassembler; avoid a full message
-            // table read for each of the hundreds of chunks in one photo.
-            if (!message.isImage) {
+            // Only user-visible messages belong in the chat table. Control
+            // packets (PEER_INFO, PEER_LOCATION, ...) must not trigger a full
+            // SQLite read on every gossip round.
+            if (message.type == MessageType.TEXT || message.type == MessageType.SOS) {
                 _messages.value = messageRepository.getAllMessages()
             }
         }
@@ -483,6 +514,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _routes.value = routeRepository.getAllValidRoutes()
                 storeAndForwardEngine.triggerImmediateCheck()
                 broadcastTopologyGossip()
+                broadcastLocationIfEnabled()
                 refreshMemberPresence()
             }
         }
@@ -534,6 +566,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             startMeshRadio()
         }
 
+        // Resume location sharing only if the user previously opted in and the
+        // permission is still granted. Denying the optional permission must
+        // never block the rest of the app.
+        restoreLocationSharing()
+
         // Pre-warm JCE crypto providers and entropy in background to avoid cold-start
         // latency spikes during first emergency SOS or encrypted message dispatch.
         viewModelScope.launch(Dispatchers.Default) {
@@ -563,6 +600,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             while (isActive) {
                 delay(TOPOLOGY_GOSSIP_INTERVAL_MS)
                 broadcastTopologyGossip()
+                broadcastLocationIfEnabled()
             }
         }
     }
@@ -632,6 +670,154 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             storeAndForwardEngine.processPendingRetries()
             android.util.Log.d("MainViewModel", "[GOSSIP] Learned ${known.size} edge(s) via $senderId")
         }
+    }
+
+    fun hasLocationPermission(): Boolean =
+        LocationTracker.hasPermission(getApplication<Application>())
+
+    private fun restoreLocationSharing() {
+        if (!userPreferences.isLocationSharingEnabled()) return
+        if (userPreferences.getActiveTrekId() == null || !hasLocationPermission()) {
+            userPreferences.setLocationSharingEnabled(false)
+            _locationStatus.value = if (userPreferences.getActiveTrekId() == null) {
+                "Join or create a trek to share location."
+            } else {
+                "Location permission is off."
+            }
+            return
+        }
+        startLocationTracking()
+    }
+
+    fun setLocationSharingEnabled(enabled: Boolean) {
+        if (!enabled) {
+            val wasEnabled = userPreferences.isLocationSharingEnabled()
+            userPreferences.setLocationSharingEnabled(false)
+            if (wasEnabled) {
+                stopLocationTracking(sendClear = true)
+            } else {
+                locationTracker.stop()
+                _myLocation.value = null
+                _locationStatus.value = null
+            }
+            return
+        }
+
+        if (userPreferences.getActiveTrekId() == null) {
+            userPreferences.setLocationSharingEnabled(false)
+            _locationStatus.value = "Join or create a trek to share location."
+            return
+        }
+        if (!hasLocationPermission()) {
+            userPreferences.setLocationSharingEnabled(false)
+            _locationStatus.value = "Location permission is off."
+            return
+        }
+
+        userPreferences.setLocationSharingEnabled(true)
+        startLocationTracking()
+    }
+
+    fun onLocationPermissionDenied() {
+        userPreferences.setLocationSharingEnabled(false)
+        locationTracker.stop()
+        _myLocation.value = null
+        _locationStatus.value = "Location permission is off."
+    }
+
+    private fun startLocationTracking() {
+        if (!userPreferences.isLocationSharingEnabled()) return
+        _locationStatus.value = "Waiting for a GPS fix…"
+        locationTracker.start()
+    }
+
+    private fun stopLocationTracking(sendClear: Boolean) {
+        if (sendClear) sendLocationClearPacket()
+        locationTracker.stop()
+        _myLocation.value = null
+        peerManager.clearPeerLocations()
+        lastBroadcastLocation = null
+        lastLocationBroadcastAt = 0L
+        _locationStatus.value = null
+    }
+
+    /**
+     * Broadcast the current fix at most every 30 seconds, or immediately after
+     * a meaningful move (10 m). If no peer is reachable the throttle is left
+     * open so the next discovery sends the fix straight away.
+     */
+    private fun broadcastLocationIfEnabled(force: Boolean = false) {
+        if (!userPreferences.isLocationSharingEnabled()) return
+        val trekId = userPreferences.getActiveTrekId() ?: return
+        val now = System.currentTimeMillis()
+        val location = _myLocation.value?.takeIf { it.isFresh(now) } ?: return
+        val moved = lastBroadcastLocation?.let {
+            GeoDistance.haversineMeters(it, location) >= LOCATION_MIN_MOVE_METERS
+        } ?: true
+        if (!force && !moved && now - lastLocationBroadcastAt < LOCATION_BROADCAST_INTERVAL_MS) {
+            return
+        }
+
+        sendLocationPacket(trekId, location)
+        if (_lastBroadcastReach.value > 0) {
+            lastLocationBroadcastAt = now
+            lastBroadcastLocation = location
+        }
+    }
+
+    private fun sendLocationClearPacket() {
+        val trekId = userPreferences.getActiveTrekId() ?: return
+        sendLocationPacket(
+            trekId,
+            SharedLocation(
+                latitude = 0.0,
+                longitude = 0.0,
+                accuracyMeters = 0f,
+                timestamp = System.currentTimeMillis(),
+                sharing = false
+            )
+        )
+    }
+
+    private fun sendLocationPacket(trekId: String, location: SharedLocation) {
+        val plaintext = LocationProtocol.encode(location)
+        val crypto = cryptoForTrek(trekId)
+        val payload = if (crypto.isEncryptionEnabled) crypto.encrypt(plaintext) else plaintext
+        val packet = MeshPacket.create(
+            type = MessageType.PEER_LOCATION,
+            messageId = UUID.randomUUID(),
+            sourceId = localNodeId,
+            destinationId = Message.BROADCAST_DESTINATION,
+            trekId = trekId,
+            ttl = LOCATION_TTL,
+            priority = PacketPriority.MEDIUM,
+            payload = payload
+        )
+        broadcastPacket(packet)
+    }
+
+    private fun handleIncomingPeerLocation(packet: MeshPacket) {
+        // Distance is reciprocal: if this user opted out, do not retain other
+        // people's positions either. Relaying still happens in the forwarder.
+        if (!userPreferences.isLocationSharingEnabled()) return
+        val trekId = packet.header.trekId.trim()
+        val activeTrekId = userPreferences.getActiveTrekId()?.trim()
+        if (activeTrekId.isNullOrBlank() || !trekId.equals(activeTrekId, ignoreCase = true)) {
+            return
+        }
+        val senderId = packet.header.sourceId.trim()
+        if (senderId.isBlank() || peerManager.isSelfNode(senderId)) return
+
+        val raw = cryptoForTrek(trekId).decrypt(packet.payload) ?: return
+        val location = LocationProtocol.decode(raw) ?: return
+        if (peerManager.getPeer(senderId) == null) {
+            peerManager.noteGossipedPeer(senderId, null, trekId)
+        }
+        peerManager.updatePeerLocation(senderId, location.takeIf { it.sharing })
+        android.util.Log.d(
+            "MainViewModel",
+            "[LOC] ${if (location.sharing) "Updated" else "Cleared"} location for $senderId"
+        )
     }
 
     // Last broadcast fan-out size, observed by the SOS screen ("pulse reached N").
@@ -815,11 +1001,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Reset radio-visible graph state when the active trek changes. */
     private fun activateTrekLocally(trek: Trek, key: String?) {
+        // Tell the old trek to forget our position before moving the scope.
+        if (userPreferences.isLocationSharingEnabled() &&
+            userPreferences.getActiveTrekId() != trek.trekId
+        ) {
+            sendLocationClearPacket()
+        }
         userPreferences.setActiveTrek(trek.trekId, trek.trekName)
         userPreferences.setTrekPasskey(key, trek.trekId)
         trekCryptoCache.remove(normalizeTrekScope(trek.trekId))
         cryptoManager = cryptoForTrek(trek.trekId)
         peerManager.clear()
+        lastBroadcastLocation = null
+        lastLocationBroadcastAt = 0L
         topologyGraph.clear()
         _routes.value = emptyList()
         _adjacencyList.value = emptyMap()
@@ -832,6 +1026,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshMemberEvents()
         updateMeshBeacon()
         broadcastTopologyGossip()
+        broadcastLocationIfEnabled(force = true)
     }
 
     fun createTrek(
@@ -893,6 +1088,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun leaveTrek() {
+        if (userPreferences.isLocationSharingEnabled()) {
+            setLocationSharingEnabled(false)
+        }
         val activeId = userPreferences.getActiveTrekId()
         if (activeId != null) {
             trekRepository.markLeft(activeId)
@@ -2369,6 +2567,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 MessageType.SOS_CONTROL -> handleIncomingSosControl(packet)
                 MessageType.MEMBER_EVENT -> handleIncomingMemberEvent(packet)
                 MessageType.EMERGENCY_BROADCAST -> handleIncomingEmergency(packet)
+                MessageType.PEER_LOCATION -> handleIncomingPeerLocation(packet)
 
                 MessageType.PEER_INFO -> {
                     // v2 gossip round: absorb reported edges + note far peers.
@@ -2569,6 +2768,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         const val TOPOLOGY_GOSSIP_INTERVAL_MS = 30_000L
         const val TOPOLOGY_GOSSIP_TTL = 4
+        const val LOCATION_BROADCAST_INTERVAL_MS = 30_000L
+        const val LOCATION_MIN_MOVE_METERS = 10.0
+        const val LOCATION_TTL = 4
         const val SOS_ALARM_TIMEOUT_MS = 90_000L
         const val SOS_ACTION_VIEW = "sos_view"
         const val SOS_ACTION_MUTE = "sos_mute"
@@ -2926,6 +3128,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         gossipJob = null
         stopSosAlarm()
         batteryOptimizer.unregister()
+        locationTracker.stop()
         packetScheduler.stop()
         sosManager.clear()
         storeAndForwardEngine.stop()
