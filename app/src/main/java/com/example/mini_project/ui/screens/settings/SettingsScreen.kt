@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
@@ -53,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import com.example.mini_project.domain.model.SosIncident
 import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.components.TrailMeshTopBar
+import com.example.mini_project.ui.screens.permissions.PermissionUtils
 import com.example.mini_project.ui.theme.TrailMeshColors
 import com.example.mini_project.ui.theme.TrailMeshShapes
 import com.example.mini_project.updates.UpdateUiState
@@ -70,6 +72,9 @@ fun SettingsScreen(
     val context = LocalContext.current
     val isBluetoothEnabled by viewModel.isBluetoothEnabled.collectAsState()
     val sosAckTimeoutMs by viewModel.userPreferences.sosAckTimeoutFlow.collectAsState()
+    val locationSharingEnabled by viewModel.userPreferences.locationSharingEnabledFlow.collectAsState()
+    val locationStatus by viewModel.locationStatus.collectAsState()
+    val activeTrekId by viewModel.userPreferences.activeTrekIdFlow.collectAsState()
     val installedVersion by updateViewModel.installedVersion.collectAsState()
     val updateState by updateViewModel.state.collectAsState()
 
@@ -91,6 +96,14 @@ fun SettingsScreen(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
         viewModel.refreshPermissions()
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants.values.any { it } || viewModel.hasLocationPermission()
+        if (granted) viewModel.setLocationSharingEnabled(true)
+        else viewModel.onLocationPermissionDenied()
     }
 
     Column(
@@ -139,6 +152,54 @@ fun SettingsScreen(
                             )
                         )
                     }
+                )
+            }
+
+            // Optional GPS sharing: off by default and limited to the active trek.
+            item {
+                SettingsCardRow(
+                    icon = Icons.Default.LocationOn,
+                    iconBg = TrailMeshColors.MintSoft,
+                    iconTint = TrailMeshColors.NatureGreenPrimary,
+                    title = "Share location",
+                    subtitleValue = when {
+                        locationSharingEnabled -> "On"
+                        locationStatus != null -> "Needs attention"
+                        else -> "Off"
+                    },
+                    trailing = {
+                        Switch(
+                            checked = locationSharingEnabled,
+                            onCheckedChange = { checked ->
+                                when {
+                                    !checked -> viewModel.setLocationSharingEnabled(false)
+                                    activeTrekId == null -> viewModel.setLocationSharingEnabled(true)
+                                    viewModel.hasLocationPermission() -> {
+                                        viewModel.setLocationSharingEnabled(true)
+                                    }
+                                    else -> locationPermissionLauncher.launch(
+                                        PermissionUtils.getLocationPermissions()
+                                    )
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = TrailMeshColors.NatureGreenPrimary,
+                                uncheckedThumbColor = Color(0xFF8A9A9B),
+                                uncheckedTrackColor = Color(0xFFE2E8F0)
+                            )
+                        )
+                    }
+                )
+            }
+
+            item {
+                Text(
+                    text = locationStatus
+                        ?: "GPS distance is shared only with your active trek over Bluetooth. It is never sent to the internet, and you can turn it off at any time.",
+                    fontSize = 11.sp,
+                    color = Color(0xFF5A7578),
+                    modifier = Modifier.padding(horizontal = 4.dp)
                 )
             }
 

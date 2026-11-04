@@ -31,6 +31,10 @@ class UserPreferences(context: Context) {
     private val _sosAckTimeoutFlow = MutableStateFlow(getSosAckTimeoutMs())
     val sosAckTimeoutFlow: StateFlow<Long> = _sosAckTimeoutFlow.asStateFlow()
 
+    private val _locationSharingEnabledFlow = MutableStateFlow(isLocationSharingEnabled())
+    val locationSharingEnabledFlow: StateFlow<Boolean> =
+        _locationSharingEnabledFlow.asStateFlow()
+
     companion object {
         private const val PREFS_NAME = "trailmesh_prefs"
         private const val KEY_NODE_ID = "key_node_id"
@@ -40,6 +44,7 @@ class UserPreferences(context: Context) {
         private const val KEY_IS_SOS_ACTIVE = "key_is_sos_active"
         private const val KEY_TREK_PASSKEY = "key_trek_passkey"
         private const val KEY_SOS_ACK_TIMEOUT = "key_sos_ack_timeout_ms"
+        private const val KEY_LOCATION_SHARING = "key_location_sharing"
     }
 
     fun getNodeId(): String {
@@ -139,6 +144,14 @@ class UserPreferences(context: Context) {
         trekKeys.putTrekKey(trekId, legacy)
         prefs.edit().remove(KEY_TREK_PASSKEY).apply()
         return legacy
+    }
+
+    fun isLocationSharingEnabled(): Boolean =
+        prefs.getBoolean(KEY_LOCATION_SHARING, false)
+
+    fun setLocationSharingEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LOCATION_SHARING, enabled).apply()
+        _locationSharingEnabledFlow.value = enabled
     }
 
     fun isSosActive(): Boolean {

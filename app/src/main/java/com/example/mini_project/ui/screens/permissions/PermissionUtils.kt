@@ -32,4 +32,18 @@ object PermissionUtils {
             ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
         }
     }
+
+    /**
+     * Location is optional on Android 12+. It is requested only when the user
+     * turns on "Share location", so denying it never blocks the app.
+     */
+    fun getLocationPermissions(): Array<String> = arrayOf(
+        Manifest.permission.ACCESS_FINE_LOCATION,
+        Manifest.permission.ACCESS_COARSE_LOCATION
+    )
+
+    fun hasLocationPermission(context: Context): Boolean =
+        getLocationPermissions().any { permission ->
+            ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+        }
 }
