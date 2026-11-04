@@ -1,5 +1,8 @@
 package com.example.mini_project.ui.screens.peers
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -49,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -75,6 +79,7 @@ fun NearbyPeersScreen(
     onChatWithPeer: (String) -> Unit,
     onViewRouteToPeer: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val rawPeers by viewModel.peers.collectAsState()
     val peers = rawPeers.filter { !viewModel.peerManager.isSelfNode(it.peerId) }
     val isScanning by viewModel.isScanning.collectAsState()
@@ -93,22 +98,90 @@ fun NearbyPeersScreen(
 
     val localLocationFresh = myLocation?.isFresh(now) == true
     val allPeersShareGps = peers.isNotEmpty() && peers.all { it.location?.isFresh(now) == true }
+    val deviceLocationEnabled = viewModel.isDeviceLocationEnabled()
+    val locationPermissionBlocked =
+        locationStatus == "Location permission is off." && !viewModel.hasLocationPermission()
 
     var isRadarView by remember { mutableStateOf(true) }
 
+    val locationSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.retryLocationTracking()
+    }
+
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { grants ->
-        val granted = grants.values.any { it } || viewModel.hasLocationPermission()
-        if (granted) viewModel.setLocationSharingEnabled(true)
-        else viewModel.onLocationPermissionDenied()
+    ) {
+        if (!viewModel.hasLocationPermission()) {
+            viewModel.onLocationPermissionDenied()
+        } else {
+            viewModel.setLocationSharingEnabled(true)
+            if (!viewModel.isDeviceLocationEnabled()) {
+                try {
+                    locationSettingsLauncher.launch(
+                        Intent(AndroidSettings.ACTION_LOCATION_SOURCE_SETTINGS)
+                    )
+                } catch (e: Exception) {
+                    // The banner explains that device location is still off.
+                }
+            }
+        }
     }
 
     fun enableLocationSharing() {
+        if (!viewModel.hasFineLocationPermission()) {
+            locationPermissionLauncher.launch(PermissionUtils.getLocationPermissions())
+            return
+        }
+        viewModel.setLocationSharingEnabled(true)
+        if (!viewModel.isDeviceLocationEnabled()) {
+            try {
+                locationSettingsLauncher.launch(
+                    Intent(AndroidSettings.ACTION_LOCATION_SOURCE_SETTINGS)
+                )
+            } catch (e: Exception) {
+                // The banner explains that device location is still off.
+            }
+        }
+    }
+
+    fun openLocationSettings() {
+        try {
+            locationSettingsLauncher.launch(Intent(AndroidSettings.ACTION_LOCATION_SOURCE_SETTINGS))
+        } catch (e: Exception) {
+            // Some OEMs hide the location settings activity.
+        }
+    }
+
+    val appSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        // The user may have granted location from the app settings page.
         if (viewModel.hasLocationPermission()) {
             viewModel.setLocationSharingEnabled(true)
-        } else {
-            locationPermissionLauncher.launch(PermissionUtils.getLocationPermissions())
+            if (!viewModel.isDeviceLocationEnabled()) {
+                try {
+                    locationSettingsLauncher.launch(
+                        Intent(AndroidSettings.ACTION_LOCATION_SOURCE_SETTINGS)
+                    )
+                } catch (e: Exception) {
+                    // The banner explains that device location is still off.
+                }
+            }
+        }
+    }
+
+    fun openAppSettings() {
+        try {
+            appSettingsLauncher.launch(
+                Intent(
+                    AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:${context.packageName}")
+                )
+            )
+        } catch (e: Exception) {
+            // Some OEMs hide the app settings activity.
         }
     }
 
@@ -176,25 +249,43 @@ fun NearbyPeersScreen(
 
             if (!locationSharingEnabled) {
                 LocationSharingBanner(
-                    title = if (activeTrekId == null) "Join a trek to see distance" else "See real distance",
-                    message = if (activeTrekId == null) {
-                        "Location sharing works inside an active trek."
-                    } else {
-                        "Share your GPS with the active trek. It is never sent to the internet."
+                    title = when {
+                        activeTrekId == null -> "Join a trek to see distance"
+                        locationPermissionBlocked -> "Allow location access"
+                        else -> "See real distance"
                     },
-                    actionLabel = if (activeTrekId == null) null else "Enable",
-                    onAction = ::enableLocationSharing
+                    message = when {
+                        activeTrekId == null ->
+                            "Location sharing works inside an active trek."
+                        locationPermissionBlocked ->
+                            "Location permission is off. Allow it in app settings to share GPS distance."
+                        else ->
+                            "Share your GPS with the active trek. It is never sent to the internet."
+                    },
+                    actionLabel = when {
+                        activeTrekId == null -> null
+                        locationPermissionBlocked -> "Settings"
+                        else -> "Enable"
+                    },
+                    onAction = if (locationPermissionBlocked) ::openAppSettings else ::enableLocationSharing
                 )
             } else if (!localLocationFresh) {
                 LocationSharingBanner(
-                    title = if (myLocation == null) "Waiting for GPS fix" else "GPS fix is stale",
-                    message = if (myLocation == null) {
-                        locationStatus ?: "Move outdoors for a better location fix."
-                    } else {
-                        "Waiting for a fresh fix. Distances are temporarily hidden."
+                    title = when {
+                        !deviceLocationEnabled -> "Turn on device location"
+                        myLocation == null -> "Waiting for GPS fix"
+                        else -> "GPS fix is stale"
                     },
-                    actionLabel = null,
-                    onAction = {}
+                    message = when {
+                        !deviceLocationEnabled ->
+                            "TrailMesh needs your device location (GPS) to calculate distance. Showing signal bands until it is on."
+                        myLocation == null ->
+                            locationStatus ?: "Move outdoors for a better location fix."
+                        else ->
+                            "Waiting for a fresh fix. Distances are temporarily hidden."
+                    },
+                    actionLabel = if (!deviceLocationEnabled) "Settings" else null,
+                    onAction = ::openLocationSettings
                 )
             }
 

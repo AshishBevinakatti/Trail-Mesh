@@ -675,15 +675,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun hasLocationPermission(): Boolean =
         LocationTracker.hasPermission(getApplication<Application>())
 
+    fun hasFineLocationPermission(): Boolean =
+        LocationTracker.hasFinePermission(getApplication<Application>())
+
+    fun isDeviceLocationEnabled(): Boolean =
+        LocationTracker.isLocationEnabled(getApplication<Application>())
+
     private fun restoreLocationSharing() {
         if (!userPreferences.isLocationSharingEnabled()) return
-        if (userPreferences.getActiveTrekId() == null || !hasLocationPermission()) {
+        if (!hasLocationPermission()) {
             userPreferences.setLocationSharingEnabled(false)
-            _locationStatus.value = if (userPreferences.getActiveTrekId() == null) {
-                "Join or create a trek to share location."
-            } else {
-                "Location permission is off."
-            }
+            _locationStatus.value = "Location permission is off."
+            return
+        }
+        if (userPreferences.getActiveTrekId() == null) {
+            _locationStatus.value = "Location sharing will start when you join a trek."
             return
         }
         startLocationTracking()
@@ -703,18 +709,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        if (userPreferences.getActiveTrekId() == null) {
-            userPreferences.setLocationSharingEnabled(false)
-            _locationStatus.value = "Join or create a trek to share location."
-            return
-        }
         if (!hasLocationPermission()) {
             userPreferences.setLocationSharingEnabled(false)
             _locationStatus.value = "Location permission is off."
             return
         }
 
+        // Keep the preference on even before a trek exists. No location is
+        // collected or broadcast until the user joins an active trek.
         userPreferences.setLocationSharingEnabled(true)
+        if (userPreferences.getActiveTrekId() == null) {
+            locationTracker.stop()
+            _myLocation.value = null
+            _locationStatus.value = "Location sharing will start when you join a trek."
+            return
+        }
         startLocationTracking()
     }
 
@@ -725,8 +734,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _locationStatus.value = "Location permission is off."
     }
 
+    /**
+     * Called after the user returns from the system location/GPS screen.
+     * Re-evaluates providers so enabling GPS mid-session starts fixes without
+     * requiring the user to toggle sharing off and on.
+     */
+    fun retryLocationTracking() {
+        if (!userPreferences.isLocationSharingEnabled()) return
+        if (!hasLocationPermission()) {
+            userPreferences.setLocationSharingEnabled(false)
+            locationTracker.stop()
+            _myLocation.value = null
+            _locationStatus.value = "Location permission is off."
+            return
+        }
+        if (userPreferences.getActiveTrekId() == null) {
+            locationTracker.stop()
+            _myLocation.value = null
+            _locationStatus.value = "Location sharing will start when you join a trek."
+            return
+        }
+        _locationStatus.value = "Waiting for a GPS fix…"
+        locationTracker.restart()
+    }
+
     private fun startLocationTracking() {
         if (!userPreferences.isLocationSharingEnabled()) return
+        if (userPreferences.getActiveTrekId() == null) {
+            _locationStatus.value = "Location sharing will start when you join a trek."
+            return
+        }
         _locationStatus.value = "Waiting for a GPS fix…"
         locationTracker.start()
     }
@@ -1026,6 +1063,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshMemberEvents()
         updateMeshBeacon()
         broadcastTopologyGossip()
+        if (userPreferences.isLocationSharingEnabled()) {
+            if (hasLocationPermission()) {
+                startLocationTracking()
+            } else {
+                userPreferences.setLocationSharingEnabled(false)
+                _locationStatus.value = "Location permission is off."
+            }
+        }
         broadcastLocationIfEnabled(force = true)
     }
 

@@ -46,4 +46,11 @@ object PermissionUtils {
         getLocationPermissions().any { permission ->
             ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
         }
+
+    /** GPS distance should ask for precise location, not silently settle for coarse. */
+    fun hasFineLocationPermission(context: Context): Boolean =
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
 }
