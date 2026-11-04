@@ -7,7 +7,41 @@ This document tracks all Over-The-Air (OTA) releases published to the public rel
 
 ## Published Releases
 
-### TrailMesh v1.5.0 (Current Latest Release)
+### TrailMesh v1.6.0 (Current Latest Release)
+
+| Attribute | Value |
+|:----------|:------|
+| **Release Tag** | `v1.6.0` |
+| **Release Name** | `TrailMesh 1.6.0` |
+| **Published Date** | 2026-11-04 |
+| **Package ID** | `com.example.mini_project` |
+| **Version Code** | `10` |
+| **Version Name** | `1.6.0` |
+| **Min SDK / Target SDK** | `26` / `37` |
+| **Public Release URL** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/tag/v1.6.0 |
+| **Private Release URL** | https://github.com/AshishBevinakatti/Mini-project/releases/tag/v1.6.0 |
+| **APK Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.6.0/trailmesh.apk |
+| **Metadata Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.6.0/update.json |
+| **Checksum Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.6.0/trailmesh.apk.sha256 |
+| **APK SHA-256 Digest** | `86eb95eeb699a2ccb35dedcbc8afbe880882e36720399782ef4bb7565a9c31d5` |
+| **Signing Certificate SHA-256** | `5C:94:E6:5A:73:2B:36:62:C4:C1:C7:16:5C:D3:13:08:31:AA:95:EE:FF:92:CE:B7:BB:C1:FF:E5:23:91:AC:BD` |
+
+#### Published Metadata (`update.json`):
+```json
+{
+  "versionName": "1.6.0",
+  "versionCode": 10,
+  "apkFileName": "trailmesh.apk",
+  "releaseNotes": "- Real-time GPS Peer Distance (#11): Replaced hardcoded distance values with live GPS-based distance calculations\n- Dynamic Distance Sorting: Nearby peers automatically sorted by physical proximity in real time\n- Mesh Location Protocol: Encrypted location presence sharing across multi-hop BLE mesh nodes\n- Accuracy Indicators & Permissions: GPS fix status, accuracy radius badges, and granular location permission handling",
+  "minimumSupportedVersionCode": 1,
+  "forceUpdate": false,
+  "apkSha256": "86eb95eeb699a2ccb35dedcbc8afbe880882e36720399782ef4bb7565a9c31d5"
+}
+```
+
+---
+
+### TrailMesh v1.5.0
 
 | Attribute | Value |
 |:----------|:------|

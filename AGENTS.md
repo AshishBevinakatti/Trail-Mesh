@@ -40,20 +40,25 @@ Whenever an AI coding agent completes an application update, feature implementat
 4. **Explicitly ask the user:**
    > **"The update is complete. Do you want me to publish a new TrailMesh release on GitHub, or keep these changes in development for now?"**
 5. **Wait for explicit user approval:**
-   - **If user approves (Option A):** Follow [`docs/RELEASE_AND_DEPLOYMENT_GUIDE.md`](docs/RELEASE_AND_DEPLOYMENT_GUIDE.md) to bump version, build, verify, checksum, tag, and publish to `AshishBevinakatti/TrailMesh-Releases`.
+   - **If user approves (Option A):** Follow [`docs/RELEASE_AND_DEPLOYMENT_GUIDE.md`](docs/RELEASE_AND_DEPLOYMENT_GUIDE.md) to bump version, build, verify, checksum, tag, and publish the release and assets (`trailmesh.apk`, `trailmesh.apk.sha256`, `update.json`) to **BOTH** repositories:
+     1. Private source repository: `AshishBevinakatti/Mini-project`
+     2. Public distribution repository: `AshishBevinakatti/TrailMesh-Releases`
    - **If user declines or postpones (Option B):** Keep all changes in development in the private source repository (`AshishBevinakatti/Mini-project`). Do NOT publish, do NOT tag, and do NOT discard work.
 
 ### Strictly Prohibited Actions:
 - **NO automatic release creation:** Never create a GitHub Release or tag without explicit user approval.
-- **NO automatic APK uploading:** Never upload binaries to `TrailMesh-Releases` without explicit user approval.
+- **NO automatic APK uploading:** Never upload binaries to `TrailMesh-Releases` or `Mini-project` without explicit user approval.
 - **NO automatic version bumps:** Do not increment `versionCode` or `versionName` in `app/build.gradle.kts` until release publication is explicitly approved.
 - **NO source leakage:** Never push source code or commit keystores/secrets to `TrailMesh-Releases`.
+- **NO single-repo releases:** Never release only to the public repository while skipping the private repository or vice versa; releases must be managed across **both** repositories.
 
 For complete details, see [`docs/RELEASE_APPROVAL_POLICY.md`](docs/RELEASE_APPROVAL_POLICY.md).
 
 ---
 
 ### Critical Operational Rules for AI Agents:
+- **Dual-Repository Release Management:** Every published release MUST be created in **BOTH** the private repository (`AshishBevinakatti/Mini-project`) and the public repository (`AshishBevinakatti/TrailMesh-Releases`), with all 3 release assets (`trailmesh.apk`, `trailmesh.apk.sha256`, `update.json`) attached to both.
+- **Release Tooling:** Use `python3 scripts/release_manager.py publish --tag vX.Y.Z ...` to publish and verify across both repositories simultaneously.
 - **Private Source Code:** Never make `AshishBevinakatti/Mini-project` public.
 - **Public Distribution:** Only compiled APKs (`trailmesh.apk`), checksums, and `update.json` are published to `AshishBevinakatti/TrailMesh-Releases`.
 - **Signing Key Continuity:** Always preserve the signing certificate identity. Never delete or alter signing keys without an explicit migration plan.

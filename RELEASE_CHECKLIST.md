@@ -42,14 +42,17 @@ Copy this checklist into the release issue/PR and tick every item.
 
 ## Publish
 
-- [ ] Source commit and tag are in the private `AshishBevinakatti/Mini-project`
+- [ ] Source commit and tag are pushed to the private `AshishBevinakatti/Mini-project`
       repository.
-- [ ] The GitHub Release and all three assets are in the public
-      `AshishBevinakatti/TrailMesh-Releases` repository.
+- [ ] The GitHub Release and all three assets (`trailmesh.apk`, `trailmesh.apk.sha256`, `update.json`)
+      are published in the private `AshishBevinakatti/Mini-project` repository.
+- [ ] The GitHub Release and all three assets (`trailmesh.apk`, `trailmesh.apk.sha256`, `update.json`)
+      are published in the public `AshishBevinakatti/TrailMesh-Releases` repository.
+- [ ] Dual-repository publication verified with `python3 scripts/release_manager.py verify --tag <tag>`.
 - [ ] No source code, keystore, or signing secret was uploaded to
       `TrailMesh-Releases`.
-- [ ] Release is published (not draft).
-- [ ] Release is not marked pre-release.
+- [ ] Release is published (not draft) on both repositories.
+- [ ] Release is not marked pre-release on both repositories.
 - [ ] Tag points at the commit used to build the APK.
 - [ ] `curl -s .../releases/latest` returns the expected tag and three assets.
 - [ ] Direct download of `update.json` and `trailmesh.apk.sha256` works.
