@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.example.mini_project.data.database.dao.AcknowledgementDao
+import com.example.mini_project.data.database.dao.CheckpointDao
 import com.example.mini_project.data.database.dao.ConversationReadDao
 import com.example.mini_project.data.database.dao.ImageTransferDao
 import com.example.mini_project.data.database.dao.MemberEventDao
@@ -15,6 +16,8 @@ import com.example.mini_project.data.database.dao.RouteDao
 import com.example.mini_project.data.database.dao.SosIncidentDao
 import com.example.mini_project.data.database.dao.TrekDao
 import com.example.mini_project.data.database.entity.AcknowledgementEntity
+import com.example.mini_project.data.database.entity.CheckpointCheckInEntity
+import com.example.mini_project.data.database.entity.CheckpointEntity
 import com.example.mini_project.data.database.entity.ImageChunkEntity
 import com.example.mini_project.data.database.entity.ImageTransferEntity
 import com.example.mini_project.data.database.entity.MemberEventEntity
@@ -31,7 +34,7 @@ class TrailMeshDatabase private constructor(context: Context) :
 
     companion object {
         const val DATABASE_NAME = "trailmesh.db"
-        const val DATABASE_VERSION = 3
+        const val DATABASE_VERSION = 4
 
         @Volatile
         private var INSTANCE: TrailMeshDatabase? = null
@@ -187,6 +190,7 @@ class TrailMeshDatabase private constructor(context: Context) :
         createConversationReadsTable(db)
         createSosTables(db)
         createMemberEventTables(db)
+        createCheckpointTables(db)
     }
 
     /**
@@ -242,6 +246,9 @@ class TrailMeshDatabase private constructor(context: Context) :
             createSosTables(db)
             createMemberEventTables(db)
             migrateReadMarkersToTrekScope(db)
+        }
+        if (oldVersion < 4) {
+            createCheckpointTables(db)
         }
     }
 
@@ -364,6 +371,43 @@ class TrailMeshDatabase private constructor(context: Context) :
             );
             """.trimIndent()
         )
+    }
+
+    private fun createCheckpointTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS checkpoints (
+                checkpointId TEXT PRIMARY KEY,
+                trekId TEXT NOT NULL,
+                sequenceNumber INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                latitude REAL NOT NULL,
+                longitude REAL NOT NULL,
+                altitude REAL NOT NULL,
+                radiusMeters REAL NOT NULL DEFAULT 20.0,
+                creatorId TEXT NOT NULL,
+                creatorName TEXT NOT NULL,
+                createdAt INTEGER NOT NULL
+            );
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_checkpoint_trek ON checkpoints(trekId);")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_checkpoint_seq ON checkpoints(sequenceNumber);")
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS checkpoint_checkins (
+                checkpointId TEXT NOT NULL,
+                trekId TEXT NOT NULL,
+                hikerId TEXT NOT NULL,
+                hikerName TEXT NOT NULL,
+                checkedInAt INTEGER NOT NULL,
+                PRIMARY KEY(checkpointId, hikerId)
+            );
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_checkin_cp ON checkpoint_checkins(checkpointId);")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_checkin_trek ON checkpoint_checkins(trekId);")
     }
 
     fun <T> withTransaction(block: (SQLiteDatabase) -> T): T {
@@ -1091,6 +1135,141 @@ class TrailMeshDatabase private constructor(context: Context) :
             latitude = if (c.isNull(c.getColumnIndexOrThrow("latitude"))) null else c.getDouble(c.getColumnIndexOrThrow("latitude")),
             longitude = if (c.isNull(c.getColumnIndexOrThrow("longitude"))) null else c.getDouble(c.getColumnIndexOrThrow("longitude")),
             resolved = c.getInt(c.getColumnIndexOrThrow("resolved")) == 1
+        )
+    }
+
+    val checkpointDao: CheckpointDao = object : CheckpointDao {
+        override fun insertOrUpdateCheckpoint(checkpoint: CheckpointEntity) {
+            val values = ContentValues().apply {
+                put("checkpointId", checkpoint.checkpointId)
+                put("trekId", checkpoint.trekId)
+                put("sequenceNumber", checkpoint.sequenceNumber)
+                put("name", checkpoint.name)
+                put("latitude", checkpoint.latitude)
+                put("longitude", checkpoint.longitude)
+                put("altitude", checkpoint.altitude)
+                put("radiusMeters", checkpoint.radiusMeters)
+                put("creatorId", checkpoint.creatorId)
+                put("creatorName", checkpoint.creatorName)
+                put("createdAt", checkpoint.createdAt)
+            }
+            writableDatabase.insertWithOnConflict("checkpoints", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+
+        override fun getCheckpointsForTrek(trekId: String): List<CheckpointEntity> {
+            val list = mutableListOf<CheckpointEntity>()
+            val cursor = readableDatabase.query(
+                "checkpoints", null, "trekId = ?", arrayOf(trekId),
+                null, null, "sequenceNumber ASC"
+            )
+            cursor.use {
+                while (it.moveToNext()) {
+                    list.add(cursorToCheckpoint(it))
+                }
+            }
+            return list
+        }
+
+        override fun getCheckpointById(checkpointId: String): CheckpointEntity? {
+            val cursor = readableDatabase.query(
+                "checkpoints", null, "checkpointId = ?", arrayOf(checkpointId),
+                null, null, null
+            )
+            return cursor.use { if (it.moveToFirst()) cursorToCheckpoint(it) else null }
+        }
+
+        override fun deleteCheckpoint(checkpointId: String) {
+            writableDatabase.delete("checkpoints", "checkpointId = ?", arrayOf(checkpointId))
+            writableDatabase.delete("checkpoint_checkins", "checkpointId = ?", arrayOf(checkpointId))
+        }
+
+        override fun deleteCheckpointsForTrek(trekId: String) {
+            writableDatabase.delete("checkpoints", "trekId = ?", arrayOf(trekId))
+            writableDatabase.delete("checkpoint_checkins", "trekId = ?", arrayOf(trekId))
+        }
+
+        override fun deleteAllCheckpoints() {
+            writableDatabase.delete("checkpoints", null, null)
+            writableDatabase.delete("checkpoint_checkins", null, null)
+        }
+
+        override fun migrateCheckpointsToTrek(oldTrekId: String, newTrekId: String) {
+            val values = ContentValues().apply { put("trekId", newTrekId) }
+            writableDatabase.update("checkpoints", values, "trekId = ?", arrayOf(oldTrekId))
+            writableDatabase.update("checkpoint_checkins", values, "trekId = ?", arrayOf(oldTrekId))
+        }
+
+        override fun insertCheckIn(checkIn: CheckpointCheckInEntity): Boolean {
+            val values = ContentValues().apply {
+                put("checkpointId", checkIn.checkpointId)
+                put("trekId", checkIn.trekId)
+                put("hikerId", checkIn.hikerId)
+                put("hikerName", checkIn.hikerName)
+                put("checkedInAt", checkIn.checkedInAt)
+            }
+            val id = writableDatabase.insertWithOnConflict(
+                "checkpoint_checkins", null, values, SQLiteDatabase.CONFLICT_IGNORE
+            )
+            return id != -1L
+        }
+
+        override fun getCheckInsForCheckpoint(checkpointId: String): List<CheckpointCheckInEntity> {
+            val list = mutableListOf<CheckpointCheckInEntity>()
+            val cursor = readableDatabase.query(
+                "checkpoint_checkins", null, "checkpointId = ?", arrayOf(checkpointId),
+                null, null, "checkedInAt ASC"
+            )
+            cursor.use {
+                while (it.moveToNext()) {
+                    list.add(cursorToCheckIn(it))
+                }
+            }
+            return list
+        }
+
+        override fun getCheckInsForTrek(trekId: String): List<CheckpointCheckInEntity> {
+            val list = mutableListOf<CheckpointCheckInEntity>()
+            val cursor = readableDatabase.query(
+                "checkpoint_checkins", null, "trekId = ?", arrayOf(trekId),
+                null, null, "checkedInAt ASC"
+            )
+            cursor.use {
+                while (it.moveToNext()) {
+                    list.add(cursorToCheckIn(it))
+                }
+            }
+            return list
+        }
+
+        override fun hasHikerCheckedIn(checkpointId: String, hikerId: String): Boolean {
+            val cursor = readableDatabase.query(
+                "checkpoint_checkins", arrayOf("checkedInAt"),
+                "checkpointId = ? AND hikerId = ?", arrayOf(checkpointId, hikerId),
+                null, null, null
+            )
+            return cursor.use { it.count > 0 }
+        }
+
+        private fun cursorToCheckpoint(c: Cursor) = CheckpointEntity(
+            checkpointId = c.getString(c.getColumnIndexOrThrow("checkpointId")),
+            trekId = c.getString(c.getColumnIndexOrThrow("trekId")),
+            sequenceNumber = c.getInt(c.getColumnIndexOrThrow("sequenceNumber")),
+            name = c.getString(c.getColumnIndexOrThrow("name")),
+            latitude = c.getDouble(c.getColumnIndexOrThrow("latitude")),
+            longitude = c.getDouble(c.getColumnIndexOrThrow("longitude")),
+            altitude = c.getDouble(c.getColumnIndexOrThrow("altitude")),
+            radiusMeters = c.getFloat(c.getColumnIndexOrThrow("radiusMeters")),
+            creatorId = c.getString(c.getColumnIndexOrThrow("creatorId")),
+            creatorName = c.getString(c.getColumnIndexOrThrow("creatorName")),
+            createdAt = c.getLong(c.getColumnIndexOrThrow("createdAt"))
+        )
+
+        private fun cursorToCheckIn(c: Cursor) = CheckpointCheckInEntity(
+            checkpointId = c.getString(c.getColumnIndexOrThrow("checkpointId")),
+            trekId = c.getString(c.getColumnIndexOrThrow("trekId")),
+            hikerId = c.getString(c.getColumnIndexOrThrow("hikerId")),
+            hikerName = c.getString(c.getColumnIndexOrThrow("hikerName")),
+            checkedInAt = c.getLong(c.getColumnIndexOrThrow("checkedInAt"))
         )
     }
 }

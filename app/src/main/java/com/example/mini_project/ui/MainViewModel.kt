@@ -10,6 +10,7 @@ import com.example.mini_project.ble.advertiser.BeaconPayload
 import com.example.mini_project.ble.protocol.MeshPacket
 import com.example.mini_project.data.database.TrailMeshDatabase
 import com.example.mini_project.data.preferences.UserPreferences
+import com.example.mini_project.data.repository.CheckpointRepository
 import com.example.mini_project.data.repository.ConversationReadRepository
 import com.example.mini_project.data.repository.ImageTransferRepository
 import com.example.mini_project.data.repository.MemberEventRepository
@@ -20,6 +21,7 @@ import com.example.mini_project.data.repository.SosRepository
 import com.example.mini_project.data.repository.TrekRepository
 import com.example.mini_project.domain.conversation.ConversationBuilder
 import com.example.mini_project.domain.geo.GeoDistance
+import com.example.mini_project.domain.model.CheckpointCheckIn
 import com.example.mini_project.domain.model.ConnectionState
 import com.example.mini_project.domain.model.Conversation
 import com.example.mini_project.domain.model.ImageTransfer
@@ -42,7 +44,10 @@ import com.example.mini_project.domain.model.SosStatus
 import com.example.mini_project.domain.model.TransferStatus
 import com.example.mini_project.domain.model.TransferTransport
 import com.example.mini_project.domain.model.Trek
+import com.example.mini_project.domain.model.TrekCheckpoint
 import com.example.mini_project.domain.model.TrekPrivacy
+import com.example.mini_project.mesh.checkpoint.CheckpointManager
+import com.example.mini_project.mesh.checkpoint.CheckpointProtocol
 import com.example.mini_project.mesh.forwarding.DuplicatePacketFilter
 import com.example.mini_project.mesh.forwarding.ForwardingResult
 import com.example.mini_project.mesh.forwarding.MessageForwarder
@@ -115,6 +120,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val conversationReadRepository = ConversationReadRepository(database)
     val sosRepository = SosRepository(database)
     val memberEventRepository = MemberEventRepository(database)
+    val checkpointRepository = CheckpointRepository(database)
+    lateinit var checkpointManager: CheckpointManager
 
     private val trekCryptoCache = ConcurrentHashMap<String, CryptoManager>()
 
@@ -148,6 +155,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         get() = sosManager.isLocalSosActive
 
     val peerManager = PeerManager(localNodeId = localNodeId, scope = viewModelScope)
+    val offlineMapManager = com.example.mini_project.map.OfflineMapManager(application)
 
     private val _myLocation = MutableStateFlow<SharedLocation?>(null)
     val myLocation: StateFlow<SharedLocation?> = _myLocation.asStateFlow()
@@ -158,16 +166,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val locationTracker = LocationTracker(
         context = application,
         onLocation = { location ->
+            _myLocation.value = location
+            if (::checkpointManager.isInitialized) {
+                checkpointManager.evaluateGeofence(
+                    location = location,
+                    localNodeId = localNodeId,
+                    localDisplayName = userPreferences.getDisplayName()
+                ) { cp, isReturn, isFinalReturn ->
+                    if (isFinalReturn) {
+                        _locationStatus.value = "Safe Return! Reached final base checkpoint (${cp.name})"
+                    } else if (isReturn) {
+                        _locationStatus.value = "Reached descent checkpoint: ${cp.name}"
+                    } else {
+                        _locationStatus.value = "Reached Checkpoint #${cp.sequenceNumber}: ${cp.name}"
+                    }
+                }
+            }
             if (userPreferences.isLocationSharingEnabled()) {
-                _myLocation.value = location
                 _locationStatus.value = "Sharing with active trek"
                 broadcastLocationIfEnabled()
+            } else {
+                _locationStatus.value = "GPS Active (Offline Map)"
             }
         },
         onStatus = { status ->
-            if (userPreferences.isLocationSharingEnabled()) {
-                _locationStatus.value = status
-            }
+            _locationStatus.value = status
         }
     )
 
@@ -375,10 +398,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 _activeConnectionsCount.value = peerManager.getConnectedPeers().size
-                // A fresh GATT link is exactly when queued text should leave;
-                // don't make it wait for the periodic retry tick.
-                if (connected && ::storeAndForwardEngine.isInitialized) {
-                    storeAndForwardEngine.triggerImmediateCheck()
+                if (connected) {
+                    if (::storeAndForwardEngine.isInitialized) {
+                        storeAndForwardEngine.triggerImmediateCheck()
+                    }
+                    // Immediately sync checkpoints and location with the connected peer
+                    syncCheckpointsWithConnectedPeers()
+                    broadcastLocationIfEnabled(force = true)
                 }
             }
         )
@@ -483,6 +509,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sosManager.onEmergencyAlertReceived = { alert ->
             triggerSosAlarm(alert)
         }
+
+        checkpointManager = CheckpointManager(
+            context = application,
+            repository = checkpointRepository,
+            broadcastCreate = { cp -> broadcastCheckpointCreatePacket(cp) },
+            broadcastCheckIn = { ci -> broadcastCheckpointCheckInPacket(ci) }
+        )
+        checkpointManager.loadForTrek(userPreferences.getActiveTrekId())
 
         // Load persisted messages and routes from local Room database
         _messages.value = messageRepository.getAllMessages()
@@ -799,13 +833,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * Starts native GPS fixes for the offline map view if location permission is granted.
+     */
+    fun startMapLocationTracking() {
+        if (hasLocationPermission()) {
+            userPreferences.setLocationSharingEnabled(true)
+            locationTracker.start()
+            if (::checkpointManager.isInitialized) {
+                broadcastCheckpointSyncRequest()
+            }
+        }
+    }
+
+    /**
      * Broadcast the current fix at most every 10 seconds, or immediately after
      * a meaningful move (5 m). If no peer is reachable the throttle is left
      * open so the next discovery sends the fix straight away.
      */
     private fun broadcastLocationIfEnabled(force: Boolean = false) {
-        if (!userPreferences.isLocationSharingEnabled()) return
-        val trekId = userPreferences.getActiveTrekId() ?: return
+        val trekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
         val now = System.currentTimeMillis()
         val location = _myLocation.value?.takeIf { it.isFresh(now) } ?: return
         val moved = lastBroadcastLocation?.let {
@@ -816,14 +862,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         sendLocationPacket(trekId, location)
-        if (_lastBroadcastReach.value > 0) {
-            lastLocationBroadcastAt = now
-            lastBroadcastLocation = location
-        }
+        lastLocationBroadcastAt = now
+        lastBroadcastLocation = location
     }
 
     private fun sendLocationClearPacket() {
-        val trekId = userPreferences.getActiveTrekId() ?: return
+        val trekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
         sendLocationPacket(
             trekId,
             SharedLocation(
@@ -854,27 +898,164 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun handleIncomingPeerLocation(packet: MeshPacket) {
-        // Distance is reciprocal: if this user opted out, do not retain other
-        // people's positions either. Relaying still happens in the forwarder.
-        if (!userPreferences.isLocationSharingEnabled()) return
-        val trekId = packet.header.trekId.trim()
-        val activeTrekId = userPreferences.getActiveTrekId()?.trim()
-        if (activeTrekId.isNullOrBlank() || !trekId.equals(activeTrekId, ignoreCase = true)) {
-            return
-        }
+        val packetTrekId = packet.header.trekId.trim()
+        val activeTrekId = userPreferences.getActiveTrekId()?.trim() ?: "DEFAULT_TREK"
+        val matches = packetTrekId.equals(activeTrekId, ignoreCase = true) ||
+            Message.isGeneralTrek(packetTrekId) ||
+            packetTrekId == "DEFAULT_TREK" ||
+            activeTrekId == "DEFAULT_TREK"
+        if (!matches) return
+
         val senderId = packet.header.sourceId.trim()
         if (senderId.isBlank() || peerManager.isSelfNode(senderId)) return
 
-        val raw = cryptoForTrek(trekId).decrypt(packet.payload) ?: return
+        val raw = cryptoForTrek(packetTrekId).decrypt(packet.payload) ?: return
         val location = LocationProtocol.decode(raw) ?: return
         if (peerManager.getPeer(senderId) == null) {
-            peerManager.noteGossipedPeer(senderId, null, trekId)
+            peerManager.noteGossipedPeer(senderId, null, packetTrekId)
         }
         peerManager.updatePeerLocation(senderId, location.takeIf { it.sharing })
         android.util.Log.d(
             "MainViewModel",
             "[LOC] ${if (location.sharing) "Updated" else "Cleared"} location for $senderId"
         )
+    }
+
+    /**
+     * Broadcasts all existing checkpoints and check-ins for the active trek to all mesh peers.
+     */
+    fun syncCheckpointsWithConnectedPeers() {
+        if (!::checkpointManager.isInitialized) return
+        val effectiveTrekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
+        val checkpoints = checkpointManager.getAllCheckpoints()
+        val checkIns = checkpointManager.getAllCheckIns()
+        if (checkpoints.isEmpty()) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            checkpoints.forEach { cp ->
+                val targetCp = if (cp.trekId == "DEFAULT_TREK" && effectiveTrekId != "DEFAULT_TREK") {
+                    cp.copy(trekId = effectiveTrekId)
+                } else cp
+                broadcastCheckpointCreatePacket(targetCp)
+            }
+            checkIns.forEach { ci ->
+                val targetCi = if (ci.trekId == "DEFAULT_TREK" && effectiveTrekId != "DEFAULT_TREK") {
+                    ci.copy(trekId = effectiveTrekId)
+                } else ci
+                broadcastCheckpointCheckInPacket(targetCi)
+            }
+        }
+    }
+
+    /**
+     * Broadcasts a request asking peers to send any checkpoints they hold for the current trek.
+     */
+    fun broadcastCheckpointSyncRequest() {
+        val trekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
+        val crypto = cryptoForTrek(trekId)
+        val plaintext = localNodeId.toByteArray(Charsets.UTF_8)
+        val payload = if (crypto.isEncryptionEnabled) crypto.encrypt(plaintext) else plaintext
+        val packet = MeshPacket.create(
+            type = MessageType.CHECKPOINT_SYNC_REQUEST,
+            messageId = UUID.randomUUID(),
+            sourceId = localNodeId,
+            destinationId = Message.BROADCAST_DESTINATION,
+            trekId = trekId,
+            ttl = Message.DEFAULT_TTL,
+            priority = PacketPriority.HIGH,
+            payload = payload
+        )
+        broadcastPacket(packet)
+    }
+
+    private fun handleIncomingCheckpointSyncRequest(packet: MeshPacket) {
+        val packetTrekId = packet.header.trekId.trim()
+        val activeTrekId = userPreferences.getActiveTrekId()?.trim() ?: "DEFAULT_TREK"
+        val matches = packetTrekId.equals(activeTrekId, ignoreCase = true) ||
+            Message.isGeneralTrek(packetTrekId) ||
+            packetTrekId == "DEFAULT_TREK" ||
+            activeTrekId == "DEFAULT_TREK"
+        if (!matches) return
+
+        syncCheckpointsWithConnectedPeers()
+    }
+
+    fun broadcastCheckpointCreatePacket(checkpoint: TrekCheckpoint) {
+        val trekId = checkpoint.trekId
+        val plaintext = CheckpointProtocol.encodeCheckpoint(checkpoint)
+        val crypto = cryptoForTrek(trekId)
+        val payload = if (crypto.isEncryptionEnabled) crypto.encrypt(plaintext) else plaintext
+        val packet = MeshPacket.create(
+            type = MessageType.CHECKPOINT_CREATE,
+            messageId = UUID.randomUUID(),
+            sourceId = localNodeId,
+            destinationId = Message.BROADCAST_DESTINATION,
+            trekId = trekId,
+            ttl = Message.DEFAULT_TTL,
+            priority = PacketPriority.HIGH,
+            payload = payload
+        )
+        broadcastPacket(packet)
+    }
+
+    fun broadcastCheckpointCheckInPacket(checkIn: CheckpointCheckIn) {
+        val trekId = checkIn.trekId
+        val plaintext = CheckpointProtocol.encodeCheckIn(checkIn)
+        val crypto = cryptoForTrek(trekId)
+        val payload = if (crypto.isEncryptionEnabled) crypto.encrypt(plaintext) else plaintext
+        val packet = MeshPacket.create(
+            type = MessageType.CHECKPOINT_CHECKIN,
+            messageId = UUID.randomUUID(),
+            sourceId = localNodeId,
+            destinationId = Message.BROADCAST_DESTINATION,
+            trekId = trekId,
+            ttl = Message.DEFAULT_TTL,
+            priority = PacketPriority.HIGH,
+            payload = payload
+        )
+        broadcastPacket(packet)
+    }
+
+    private fun handleIncomingCheckpointCreate(packet: MeshPacket) {
+        val packetTrekId = packet.header.trekId.trim()
+        val activeTrekId = userPreferences.getActiveTrekId()?.trim() ?: "DEFAULT_TREK"
+        val matches = packetTrekId.equals(activeTrekId, ignoreCase = true) ||
+            Message.isGeneralTrek(packetTrekId) ||
+            packetTrekId == "DEFAULT_TREK" ||
+            activeTrekId == "DEFAULT_TREK"
+        if (!matches) return
+
+        val raw = cryptoForTrek(packetTrekId).decrypt(packet.payload) ?: packet.payload
+        val checkpoint = CheckpointProtocol.decodeCheckpoint(raw) ?: return
+        if (::checkpointManager.isInitialized) {
+            val normalizedCp = if (activeTrekId != "DEFAULT_TREK" && checkpoint.trekId == "DEFAULT_TREK") {
+                checkpoint.copy(trekId = activeTrekId)
+            } else {
+                checkpoint
+            }
+            checkpointManager.handleIncomingCheckpoint(normalizedCp)
+        }
+    }
+
+    private fun handleIncomingCheckpointCheckIn(packet: MeshPacket) {
+        val packetTrekId = packet.header.trekId.trim()
+        val activeTrekId = userPreferences.getActiveTrekId()?.trim() ?: "DEFAULT_TREK"
+        val matches = packetTrekId.equals(activeTrekId, ignoreCase = true) ||
+            Message.isGeneralTrek(packetTrekId) ||
+            packetTrekId == "DEFAULT_TREK" ||
+            activeTrekId == "DEFAULT_TREK"
+        if (!matches) return
+
+        val raw = cryptoForTrek(packetTrekId).decrypt(packet.payload) ?: packet.payload
+        val checkIn = CheckpointProtocol.decodeCheckIn(raw) ?: return
+        if (::checkpointManager.isInitialized) {
+            val normalizedCi = if (activeTrekId != "DEFAULT_TREK" && checkIn.trekId == "DEFAULT_TREK") {
+                checkIn.copy(trekId = activeTrekId)
+            } else {
+                checkIn
+            }
+            checkpointManager.handleIncomingCheckIn(normalizedCi)
+        }
     }
 
     // Last broadcast fan-out size, observed by the SOS screen ("pulse reached N").
@@ -1019,6 +1200,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _archivedTreks.value = trekRepository.getArchivedTreks()
         val activeId = userPreferences.getActiveTrekId()
         _activeTrek.value = activeId?.let { trekRepository.getTrek(it) }
+        if (::checkpointManager.isInitialized) {
+            checkpointManager.loadForTrek(activeId)
+        }
     }
 
     /**
@@ -1083,13 +1267,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshMemberEvents()
         updateMeshBeacon()
         broadcastTopologyGossip()
-        if (userPreferences.isLocationSharingEnabled()) {
-            if (hasLocationPermission()) {
-                startLocationTracking()
-            } else {
-                userPreferences.setLocationSharingEnabled(false)
-                _locationStatus.value = "Location permission is off."
-            }
+        if (hasLocationPermission()) {
+            userPreferences.setLocationSharingEnabled(true)
+            startLocationTracking()
+        }
+        if (::checkpointManager.isInitialized) {
+            checkpointRepository.migrateCheckpointsToTrek("DEFAULT_TREK", trek.trekId)
+            checkpointManager.loadForTrek(trek.trekId)
+            syncCheckpointsWithConnectedPeers()
+            broadcastCheckpointSyncRequest()
         }
         broadcastLocationIfEnabled(force = true)
     }
@@ -2633,6 +2819,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 MessageType.MEMBER_EVENT -> handleIncomingMemberEvent(packet)
                 MessageType.EMERGENCY_BROADCAST -> handleIncomingEmergency(packet)
                 MessageType.PEER_LOCATION -> handleIncomingPeerLocation(packet)
+                MessageType.CHECKPOINT_CREATE -> handleIncomingCheckpointCreate(packet)
+                MessageType.CHECKPOINT_CHECKIN -> handleIncomingCheckpointCheckIn(packet)
+                MessageType.CHECKPOINT_SYNC_REQUEST -> handleIncomingCheckpointSyncRequest(packet)
 
                 MessageType.PEER_INFO -> {
                     // v2 gossip round: absorb reported edges + note far peers.

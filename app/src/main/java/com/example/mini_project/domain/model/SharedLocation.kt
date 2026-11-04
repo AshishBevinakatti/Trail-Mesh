@@ -12,7 +12,9 @@ data class SharedLocation(
     val longitude: Double,
     val accuracyMeters: Float,
     val timestamp: Long,
-    val sharing: Boolean = true
+    val sharing: Boolean = true,
+    val bearing: Float? = null,
+    val speed: Float? = null
 ) {
     companion object {
         /** Positions older than this are shown as stale instead of as a distance. */

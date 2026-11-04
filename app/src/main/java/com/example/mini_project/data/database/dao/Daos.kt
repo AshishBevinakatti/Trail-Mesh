@@ -97,3 +97,18 @@ interface MemberEventDao {
     fun getOpenDisconnectEvent(trekId: String, actorId: String): MemberEventEntity?
     fun resolveDisconnectEvents(trekId: String, actorId: String, timestamp: Long)
 }
+
+interface CheckpointDao {
+    fun insertOrUpdateCheckpoint(checkpoint: com.example.mini_project.data.database.entity.CheckpointEntity)
+    fun getCheckpointsForTrek(trekId: String): List<com.example.mini_project.data.database.entity.CheckpointEntity>
+    fun getCheckpointById(checkpointId: String): com.example.mini_project.data.database.entity.CheckpointEntity?
+    fun deleteCheckpoint(checkpointId: String)
+    fun deleteCheckpointsForTrek(trekId: String)
+    fun deleteAllCheckpoints()
+    fun migrateCheckpointsToTrek(oldTrekId: String, newTrekId: String)
+
+    fun insertCheckIn(checkIn: com.example.mini_project.data.database.entity.CheckpointCheckInEntity): Boolean
+    fun getCheckInsForCheckpoint(checkpointId: String): List<com.example.mini_project.data.database.entity.CheckpointCheckInEntity>
+    fun getCheckInsForTrek(trekId: String): List<com.example.mini_project.data.database.entity.CheckpointCheckInEntity>
+    fun hasHikerCheckedIn(checkpointId: String, hikerId: String): Boolean
+}

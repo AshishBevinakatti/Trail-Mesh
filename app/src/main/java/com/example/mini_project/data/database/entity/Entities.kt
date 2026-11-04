@@ -449,3 +449,77 @@ data class MemberEventEntity(
             )
     }
 }
+
+data class CheckpointEntity(
+    val checkpointId: String,
+    val trekId: String,
+    val sequenceNumber: Int,
+    val name: String,
+    val latitude: Double,
+    val longitude: Double,
+    val altitude: Double,
+    val radiusMeters: Float,
+    val creatorId: String,
+    val creatorName: String,
+    val createdAt: Long
+) {
+    fun toDomain(): com.example.mini_project.domain.model.TrekCheckpoint =
+        com.example.mini_project.domain.model.TrekCheckpoint(
+            checkpointId = checkpointId,
+            trekId = trekId,
+            sequenceNumber = sequenceNumber,
+            name = name,
+            latitude = latitude,
+            longitude = longitude,
+            altitude = altitude,
+            radiusMeters = radiusMeters,
+            creatorId = creatorId,
+            creatorName = creatorName,
+            createdAt = createdAt
+        )
+
+    companion object {
+        fun fromDomain(cp: com.example.mini_project.domain.model.TrekCheckpoint): CheckpointEntity =
+            CheckpointEntity(
+                checkpointId = cp.checkpointId,
+                trekId = cp.trekId,
+                sequenceNumber = cp.sequenceNumber,
+                name = cp.name,
+                latitude = cp.latitude,
+                longitude = cp.longitude,
+                altitude = cp.altitude,
+                radiusMeters = cp.radiusMeters,
+                creatorId = cp.creatorId,
+                creatorName = cp.creatorName,
+                createdAt = cp.createdAt
+            )
+    }
+}
+
+data class CheckpointCheckInEntity(
+    val checkpointId: String,
+    val trekId: String,
+    val hikerId: String,
+    val hikerName: String,
+    val checkedInAt: Long
+) {
+    fun toDomain(): com.example.mini_project.domain.model.CheckpointCheckIn =
+        com.example.mini_project.domain.model.CheckpointCheckIn(
+            checkpointId = checkpointId,
+            trekId = trekId,
+            hikerId = hikerId,
+            hikerName = hikerName,
+            checkedInAt = checkedInAt
+        )
+
+    companion object {
+        fun fromDomain(ci: com.example.mini_project.domain.model.CheckpointCheckIn): CheckpointCheckInEntity =
+            CheckpointCheckInEntity(
+                checkpointId = ci.checkpointId,
+                trekId = ci.trekId,
+                hikerId = ci.hikerId,
+                hikerName = ci.hikerName,
+                checkedInAt = ci.checkedInAt
+            )
+    }
+}

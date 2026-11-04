@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.mini_project.map.MapConfig
 import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.components.BottomBarTab
 import com.example.mini_project.ui.components.TrailMeshBottomBar
@@ -34,6 +35,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        MapConfig.initialize(this)
         enableEdgeToEdge()
         hideSystemBars()
         setContent {

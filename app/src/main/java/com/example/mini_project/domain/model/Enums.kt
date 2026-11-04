@@ -26,7 +26,10 @@ enum class MessageType {
     SOS_CONTROL,
     MEMBER_EVENT,
     EMERGENCY_BROADCAST,
-    PEER_LOCATION
+    PEER_LOCATION,
+    CHECKPOINT_CREATE,
+    CHECKPOINT_CHECKIN,
+    CHECKPOINT_SYNC_REQUEST
 }
 
 /** Trek-scoped presence presented on the dashboard. */
