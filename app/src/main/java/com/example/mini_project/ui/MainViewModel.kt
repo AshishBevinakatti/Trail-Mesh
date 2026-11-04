@@ -779,8 +779,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Broadcast the current fix at most every 30 seconds, or immediately after
-     * a meaningful move (10 m). If no peer is reachable the throttle is left
+     * Broadcast the current fix at most every 10 seconds, or immediately after
+     * a meaningful move (5 m). If no peer is reachable the throttle is left
      * open so the next discovery sends the fix straight away.
      */
     private fun broadcastLocationIfEnabled(force: Boolean = false) {
@@ -2813,8 +2813,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         const val TOPOLOGY_GOSSIP_INTERVAL_MS = 30_000L
         const val TOPOLOGY_GOSSIP_TTL = 4
-        const val LOCATION_BROADCAST_INTERVAL_MS = 30_000L
-        const val LOCATION_MIN_MOVE_METERS = 10.0
+        const val LOCATION_BROADCAST_INTERVAL_MS = 10_000L
+        const val LOCATION_MIN_MOVE_METERS = 5.0
         const val LOCATION_TTL = 4
         const val SOS_ALARM_TIMEOUT_MS = 90_000L
         const val SOS_ACTION_VIEW = "sos_view"
