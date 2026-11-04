@@ -7,7 +7,41 @@ This document tracks all Over-The-Air (OTA) releases published to the public rel
 
 ## Published Releases
 
-### TrailMesh v1.7.0 (Current Latest Release)
+### TrailMesh v1.7.1 (Current Latest Release)
+
+| Attribute | Value |
+|:----------|:------|
+| **Release Tag** | `v1.7.1` |
+| **Release Name** | `TrailMesh 1.7.1` |
+| **Published Date** | 2026-11-04 |
+| **Package ID** | `com.example.mini_project` |
+| **Version Code** | `13` |
+| **Version Name** | `1.7.1` |
+| **Min SDK / Target SDK** | `26` / `37` |
+| **Public Release URL** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/tag/v1.7.1 |
+| **Private Release URL** | https://github.com/AshishBevinakatti/Mini-project/releases/tag/v1.7.1 |
+| **APK Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.7.1/trailmesh.apk |
+| **Metadata Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.7.1/update.json |
+| **Checksum Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.7.1/trailmesh.apk.sha256 |
+| **APK SHA-256 Digest** | `b0c3f2dcfb8e1cf2557f73c086c5e6d6a9b2b04bec701439ff2cc17348748ee5` |
+| **Signing Certificate SHA-256** | `5C:94:E6:5A:73:2B:36:62:C4:C1:C7:16:5C:D3:13:08:31:AA:95:EE:FF:92:CE:B7:BB:C1:FF:E5:23:91:AC:BD` |
+
+#### Published Metadata (`update.json`):
+```json
+{
+  "versionName": "1.7.1",
+  "versionCode": 13,
+  "apkFileName": "trailmesh.apk",
+  "releaseNotes": "- Per-Hop GPS Distances: Nearby Hikers now shows the hop count and total mesh-path distance for multi-hop hikers\n- Partial Route Awareness: Missing relay GPS is marked \"GPS off\" per leg instead of hiding the whole distance\n- Route to Friend: Every relay segment shows its own GPS distance, plus total path and straight-line distance\n- Radar Hop Labels: Multi-hop hikers are labelled with their hop count\n- Route Button Fix: Nearby Hikers and Topology now open the selected hiker's route\n- Preserved offline BLE mesh routing, multi-hop relay, trek chats, and Emergency SOS",
+  "minimumSupportedVersionCode": 1,
+  "forceUpdate": false,
+  "apkSha256": "b0c3f2dcfb8e1cf2557f73c086c5e6d6a9b2b04bec701439ff2cc17348748ee5"
+}
+```
+
+---
+
+### TrailMesh v1.7.0
 
 | Attribute | Value |
 |:----------|:------|
