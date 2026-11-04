@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import androidx.core.content.ContextCompat
@@ -44,6 +45,28 @@ class LocationTracker(
                 Manifest.permission.ACCESS_COARSE_LOCATION
             ) == PackageManager.PERMISSION_GRANTED
             return fine || coarse
+        }
+
+        fun hasFinePermission(context: Context): Boolean =
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+
+        /** True when the user has enabled the system location toggle. */
+        fun isLocationEnabled(context: Context): Boolean {
+            val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                ?: return false
+            return try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    manager.isLocationEnabled
+                } else {
+                    manager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                        manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+                }
+            } catch (e: Exception) {
+                false
+            }
         }
     }
 
@@ -116,6 +139,12 @@ class LocationTracker(
             stop()
             onStatus("Could not start location updates.")
         }
+    }
+
+    /** Re-evaluates providers after the user returns from system location settings. */
+    fun restart() {
+        stop()
+        start()
     }
 
     fun stop() {

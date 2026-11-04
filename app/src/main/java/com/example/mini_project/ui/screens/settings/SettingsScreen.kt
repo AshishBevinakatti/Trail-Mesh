@@ -2,6 +2,7 @@ package com.example.mini_project.ui.screens.settings
 
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
+import android.net.Uri
 import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -40,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -74,7 +76,6 @@ fun SettingsScreen(
     val sosAckTimeoutMs by viewModel.userPreferences.sosAckTimeoutFlow.collectAsState()
     val locationSharingEnabled by viewModel.userPreferences.locationSharingEnabledFlow.collectAsState()
     val locationStatus by viewModel.locationStatus.collectAsState()
-    val activeTrekId by viewModel.userPreferences.activeTrekIdFlow.collectAsState()
     val installedVersion by updateViewModel.installedVersion.collectAsState()
     val updateState by updateViewModel.state.collectAsState()
 
@@ -98,13 +99,71 @@ fun SettingsScreen(
         viewModel.refreshPermissions()
     }
 
+    val locationSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        // Re-check providers after the user comes back from the GPS toggle.
+        viewModel.retryLocationTracking()
+    }
+
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { grants ->
-        val granted = grants.values.any { it } || viewModel.hasLocationPermission()
-        if (granted) viewModel.setLocationSharingEnabled(true)
-        else viewModel.onLocationPermissionDenied()
+    ) {
+        if (!viewModel.hasLocationPermission()) {
+            viewModel.onLocationPermissionDenied()
+        } else {
+            viewModel.setLocationSharingEnabled(true)
+            if (!viewModel.isDeviceLocationEnabled()) {
+                try {
+                    locationSettingsLauncher.launch(
+                        Intent(AndroidSettings.ACTION_LOCATION_SOURCE_SETTINGS)
+                    )
+                } catch (e: Exception) {
+                    // Device location was still off; the status text explains it.
+                }
+            }
+        }
     }
+
+    fun enableLocationSharing() {
+        // Ask for precise location explicitly. If the user has only granted
+        // approximate location, tapping the switch should still open the
+        // system prompt instead of silently starting a coarse-only tracker.
+        if (!viewModel.hasFineLocationPermission()) {
+            locationPermissionLauncher.launch(PermissionUtils.getLocationPermissions())
+            return
+        }
+        viewModel.setLocationSharingEnabled(true)
+        if (!viewModel.isDeviceLocationEnabled()) {
+            try {
+                locationSettingsLauncher.launch(
+                    Intent(AndroidSettings.ACTION_LOCATION_SOURCE_SETTINGS)
+                )
+            } catch (e: Exception) {
+                // The in-line status tells the user to enable device location.
+            }
+        }
+    }
+
+    val appSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        // The user may have granted location from the app settings page.
+        if (viewModel.hasLocationPermission()) {
+            viewModel.setLocationSharingEnabled(true)
+            if (!viewModel.isDeviceLocationEnabled()) {
+                try {
+                    locationSettingsLauncher.launch(
+                        Intent(AndroidSettings.ACTION_LOCATION_SOURCE_SETTINGS)
+                    )
+                } catch (e: Exception) {
+                    // The in-line status explains that device location is still off.
+                }
+            }
+        }
+    }
+
+    val deviceLocationEnabled = viewModel.isDeviceLocationEnabled()
 
     Column(
         modifier = Modifier
@@ -171,16 +230,8 @@ fun SettingsScreen(
                         Switch(
                             checked = locationSharingEnabled,
                             onCheckedChange = { checked ->
-                                when {
-                                    !checked -> viewModel.setLocationSharingEnabled(false)
-                                    activeTrekId == null -> viewModel.setLocationSharingEnabled(true)
-                                    viewModel.hasLocationPermission() -> {
-                                        viewModel.setLocationSharingEnabled(true)
-                                    }
-                                    else -> locationPermissionLauncher.launch(
-                                        PermissionUtils.getLocationPermissions()
-                                    )
-                                }
+                                if (checked) enableLocationSharing()
+                                else viewModel.setLocationSharingEnabled(false)
                             },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
@@ -194,13 +245,57 @@ fun SettingsScreen(
             }
 
             item {
-                Text(
-                    text = locationStatus
-                        ?: "GPS distance is shared only with your active trek over Bluetooth. It is never sent to the internet, and you can turn it off at any time.",
-                    fontSize = 11.sp,
-                    color = Color(0xFF5A7578),
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
+                Column(modifier = Modifier.padding(horizontal = 4.dp)) {
+                    Text(
+                        text = locationStatus
+                            ?: "GPS distance is shared only with your active trek over Bluetooth. It is never sent to the internet, and you can turn it off at any time.",
+                        fontSize = 11.sp,
+                        color = Color(0xFF5A7578)
+                    )
+                    if (locationSharingEnabled && !deviceLocationEnabled) {
+                        TextButton(
+                            onClick = {
+                                try {
+                                    locationSettingsLauncher.launch(
+                                        Intent(AndroidSettings.ACTION_LOCATION_SOURCE_SETTINGS)
+                                    )
+                                } catch (e: Exception) {
+                                    // Some OEMs hide the location settings activity.
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = "Turn on device location",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TrailMeshColors.NatureGreenPrimary
+                            )
+                        }
+                    }
+                    if (locationStatus != null && !viewModel.hasLocationPermission()) {
+                        TextButton(
+                            onClick = {
+                                try {
+                                    appSettingsLauncher.launch(
+                                        Intent(
+                                            AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.parse("package:${context.packageName}")
+                                        )
+                                    )
+                                } catch (e: Exception) {
+                                    // Some OEMs hide the app settings activity.
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = "Open app settings and allow location",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TrailMeshColors.NatureGreenPrimary
+                            )
+                        }
+                    }
+                }
             }
 
             // Item 2: Trek Profile
