@@ -7,7 +7,41 @@ This document tracks all Over-The-Air (OTA) releases published to the public rel
 
 ## Published Releases
 
-### TrailMesh v1.6.0 (Current Latest Release)
+### TrailMesh v1.6.1 (Current Latest Release)
+
+| Attribute | Value |
+|:----------|:------|
+| **Release Tag** | `v1.6.1` |
+| **Release Name** | `TrailMesh 1.6.1` |
+| **Published Date** | 2026-11-04 |
+| **Package ID** | `com.example.mini_project` |
+| **Version Code** | `11` |
+| **Version Name** | `1.6.1` |
+| **Min SDK / Target SDK** | `26` / `37` |
+| **Public Release URL** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/tag/v1.6.1 |
+| **Private Release URL** | https://github.com/AshishBevinakatti/Mini-project/releases/tag/v1.6.1 |
+| **APK Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.6.1/trailmesh.apk |
+| **Metadata Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.6.1/update.json |
+| **Checksum Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.6.1/trailmesh.apk.sha256 |
+| **APK SHA-256 Digest** | `7c287a2bf3bc5d585b138303729860c98684552a90ef745f729559f3af77f620` |
+| **Signing Certificate SHA-256** | `5C:94:E6:5A:73:2B:36:62:C4:C1:C7:16:5C:D3:13:08:31:AA:95:EE:FF:92:CE:B7:BB:C1:FF:E5:23:91:AC:BD` |
+
+#### Published Metadata (`update.json`):
+```json
+{
+  "versionName": "1.6.1",
+  "versionCode": 11,
+  "apkFileName": "trailmesh.apk",
+  "releaseNotes": "- Fixed GPS Enable Button (#12): Resolved issue where the location settings prompt failed to open system location settings\n- Reactive Location Service Detection: Added live monitoring of GPS provider enabled/disabled state\n- Settings & Peer Screen Location UI: Seamless prompt to enable location services directly from Nearby Peers and Settings screens",
+  "minimumSupportedVersionCode": 1,
+  "forceUpdate": false,
+  "apkSha256": "7c287a2bf3bc5d585b138303729860c98684552a90ef745f729559f3af77f620"
+}
+```
+
+---
+
+### TrailMesh v1.6.0
 
 | Attribute | Value |
 |:----------|:------|
