@@ -16,7 +16,7 @@ data class SharedLocation(
 ) {
     companion object {
         /** Positions older than this are shown as stale instead of as a distance. */
-        const val MAX_AGE_MS = 120_000L
+        const val MAX_AGE_MS = 60_000L
     }
 
     fun isValid(): Boolean =

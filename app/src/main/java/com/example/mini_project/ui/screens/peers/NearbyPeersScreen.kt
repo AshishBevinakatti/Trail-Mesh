@@ -97,6 +97,8 @@ fun NearbyPeersScreen(
     }
 
     val localLocationFresh = myLocation?.isFresh(now) == true
+    val anyPeerHasLocation = peers.any { it.location?.canBeUsedForDistance() == true }
+    val anyPeerSharesGps = peers.any { it.location?.isFresh(now) == true }
     val allPeersShareGps = peers.isNotEmpty() && peers.all { it.location?.isFresh(now) == true }
     val deviceLocationEnabled = viewModel.isDeviceLocationEnabled()
     val locationPermissionBlocked =
@@ -287,6 +289,21 @@ fun NearbyPeersScreen(
                     actionLabel = if (!deviceLocationEnabled) "Settings" else null,
                     onAction = ::openLocationSettings
                 )
+            } else if (peers.isNotEmpty() && !anyPeerSharesGps) {
+                LocationSharingBanner(
+                    title = if (anyPeerHasLocation) {
+                        "Waiting for a fresh hiker GPS fix"
+                    } else {
+                        "Hiker GPS is not shared"
+                    },
+                    message = if (anyPeerHasLocation) {
+                        "Their last shared position is stale. Keep both phones open with location on."
+                    } else {
+                        "The other hiker must turn on Share location. Distance in metres needs GPS on both phones."
+                    },
+                    actionLabel = null,
+                    onAction = {}
+                )
             }
 
             if (isRadarView) {
@@ -391,6 +408,8 @@ fun NearbyPeersScreen(
                             text = when {
                                 !locationSharingEnabled -> "Signal estimate • location sharing off"
                                 !localLocationFresh -> "GPS fix unavailable • signal estimate"
+                                localLocationFresh && !anyPeerSharesGps ->
+                                    "Waiting for hiker GPS • signal estimate"
                                 localLocationFresh && !allPeersShareGps ->
                                     "GPS distance for sharing hikers • signal fallback"
                                 isScanning -> "GPS distance active • updating via Bluetooth Low Energy…"
@@ -472,11 +491,10 @@ private fun RadarVisualizer(
     val gpsLocations = peers.mapNotNull { peer ->
         peer.location?.takeIf { it.isFresh(now) }
     }
-    // Meter-labeled rings are only honest when every plotted peer has a fresh
-    // shared position. With a mixed group we fall back to signal bands.
-    val gpsMode = myLocation?.isFresh(now) == true &&
-        peers.isNotEmpty() &&
-        gpsLocations.size == peers.size
+    // Use metre rings as soon as at least one hiker shares GPS. Hikers who are
+    // not sharing are still plotted by signal band and labelled "Signal", so
+    // the scale is never presented as their real distance.
+    val gpsMode = myLocation?.isFresh(now) == true && gpsLocations.isNotEmpty()
     val radarRange = if (gpsMode && myLocation != null) {
         val furthest = gpsLocations.maxOf { GeoDistance.haversineMeters(myLocation, it) }
         maxOf(200.0, furthest * 1.2).coerceAtMost(5_000.0)
@@ -629,11 +647,26 @@ private fun RadarVisualizer(
                             color = TrailMeshColors.TextDark
                         )
                         Text(
-                            text = distanceLabel.label,
+                            text = if (distanceLabel.isGps) {
+                                "${distanceLabel.label} away"
+                            } else {
+                                "Signal: ${distanceLabel.label}"
+                            },
                             fontSize = 10.sp,
-                            color = TrailMeshColors.NatureGreenLight,
-                            fontWeight = FontWeight.Medium
+                            color = if (distanceLabel.isGps) {
+                                TrailMeshColors.NatureGreenPrimary
+                            } else {
+                                Color(0xFF5A7578)
+                            },
+                            fontWeight = FontWeight.SemiBold
                         )
+                        if (distanceLabel.isGps && distanceLabel.detail != null) {
+                            Text(
+                                text = distanceLabel.detail,
+                                fontSize = 8.sp,
+                                color = Color(0xFF5A7578)
+                            )
+                        }
                     }
                 }
             }

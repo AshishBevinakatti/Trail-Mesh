@@ -32,8 +32,11 @@ class LocationTracker(
     private var started = false
 
     companion object {
-        private const val UPDATE_INTERVAL_MS = 20_000L
-        private const val UPDATE_DISTANCE_METERS = 10f
+        // Distance is recomputed every 10-15 seconds while sharing is active.
+        // A zero distance filter makes stationary phones keep producing fixes
+        // instead of waiting until the hiker moves another 10 metres.
+        private const val UPDATE_INTERVAL_MS = 12_000L
+        private const val UPDATE_DISTANCE_METERS = 0f
 
         fun hasPermission(context: Context): Boolean {
             val fine = ContextCompat.checkSelfPermission(
