@@ -111,4 +111,67 @@ class DatabaseEntityUnitTest {
         assertEquals(3, domain.hopCount)
         assertTrue(domain.isValid)
     }
+
+    @Test
+    fun testRouteEntityWithMalformedPathJsonFallback() {
+        // If pathJson in SQLite is corrupted (empty, commas only, or whitespace)
+        val entityEmpty = RouteEntity(
+            source = "NODE_1",
+            destination = "NODE_2",
+            pathJson = "",
+            hopCount = 0,
+            createdAt = 1000L,
+            expiresAt = 2000L,
+            isValid = true
+        )
+        val domainEmpty = entityEmpty.toDomain()
+        assertEquals(listOf("NODE_1", "NODE_2"), domainEmpty.path)
+        assertEquals(1, domainEmpty.hopCount)
+
+        val entityCommas = RouteEntity(
+            source = "A",
+            destination = "B",
+            pathJson = ", , ,",
+            hopCount = -1,
+            createdAt = 1000L,
+            expiresAt = 2000L,
+            isValid = true
+        )
+        val domainCommas = entityCommas.toDomain()
+        assertEquals(listOf("A", "B"), domainCommas.path)
+        assertEquals(1, domainCommas.hopCount)
+    }
+
+    @Test
+    fun testCorruptedEnumValuesFallbackGracefully() {
+        val corruptTrek = TrekEntity(
+            trekId = "TRK-X",
+            trekName = "Test",
+            creatorId = "C1",
+            createdAt = 100L,
+            status = "UNKNOWN_STATUS",
+            passkey = null,
+            privacyMode = "CORRUPTED_ENUM_VAL"
+        ).toDomain()
+        assertEquals(com.example.mini_project.domain.model.TrekPrivacy.INVITE_ONLY, corruptTrek.privacyMode)
+
+        val corruptMessage = MessageEntity(
+            messageId = "M1",
+            senderId = "S1",
+            senderName = "Sender",
+            destinationId = "D1",
+            trekId = "TRK-1",
+            type = "INVALID_TYPE_ENUM",
+            payload = "Hello",
+            priority = 1,
+            ttl = 5,
+            createdAt = 100L,
+            status = "INVALID_STATUS_ENUM",
+            retryCount = 0,
+            hopCount = 0,
+            isOutgoing = true
+        ).toDomain()
+        assertEquals(MessageType.TEXT, corruptMessage.type)
+        assertEquals(MessageStatus.QUEUED, corruptMessage.status)
+    }
 }

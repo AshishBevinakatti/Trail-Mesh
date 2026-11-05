@@ -538,85 +538,143 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             broadcastCreate = { cp -> broadcastCheckpointCreatePacket(cp) },
             broadcastCheckIn = { ci -> broadcastCheckpointCheckInPacket(ci) }
         )
-        checkpointManager.loadForTrek(userPreferences.getActiveTrekId())
+        try {
+            checkpointManager.loadForTrek(userPreferences.getActiveTrekId())
+        } catch (e: Throwable) {
+            android.util.Log.e("MainViewModel", "Failed to load checkpoints on startup: ${e.message}", e)
+        }
 
-        // Load persisted messages and routes from local Room database
-        _messages.value = messageRepository.getAllMessages()
-        _routes.value = routeRepository.getAllValidRoutes()
-        _transfers.value = imageTransferRepository.getAll()
+        // Load persisted messages, routes, and transfers from local database with resilience
+        try {
+            _messages.value = messageRepository.getAllMessages()
+        } catch (e: Throwable) {
+            android.util.Log.e("MainViewModel", "Failed to restore messages on startup: ${e.message}", e)
+            _messages.value = emptyList()
+        }
+
+        try {
+            _routes.value = routeRepository.getAllValidRoutes()
+        } catch (e: Throwable) {
+            android.util.Log.e("MainViewModel", "Failed to restore routes on startup: ${e.message}", e)
+            _routes.value = emptyList()
+        }
+
+        try {
+            _transfers.value = imageTransferRepository.getAll()
+        } catch (e: Throwable) {
+            android.util.Log.e("MainViewModel", "Failed to restore image transfers on startup: ${e.message}", e)
+            _transfers.value = emptyList()
+        }
 
         // Clean up any legacy self-peer records from database
-        peerRepository.deletePeer(localNodeId)
-        if (localNodeId.length >= 6) {
-            peerRepository.deletePeer(localNodeId.take(6))
+        try {
+            peerRepository.deletePeer(localNodeId)
+            if (localNodeId.length >= 6) {
+                peerRepository.deletePeer(localNodeId.take(6))
+            }
+            _knownPeers.value = peerRepository.getAllPeers().map {
+                it.copy(connectionState = ConnectionState.DISCONNECTED)
+            }
+        } catch (e: Throwable) {
+            android.util.Log.e("MainViewModel", "Failed to restore known peers on startup: ${e.message}", e)
+            _knownPeers.value = emptyList()
         }
 
-        // Restore saved peers/read markers only after the self-peer cleanup.
-        _knownPeers.value = peerRepository.getAllPeers().map {
-            it.copy(connectionState = ConnectionState.DISCONNECTED)
-        }
         // Older databases may have stored a Bluetooth address or a legacy ID
         // as the marker key. Fold those aliases onto the canonical peer ID.
-        val storedReads = conversationReadRepository.getAllReads()
-            .mapKeys { PeerIdentity.normalize(it.key) }
-            .toMutableMap()
-        _knownPeers.value.forEach { peer ->
-            val peerKey = PeerIdentity.normalize(peer.peerId)
-            val aliasRead = listOfNotNull(peer.peerId, peer.bluetoothAddress)
-                .mapNotNull { storedReads[PeerIdentity.normalize(it)] }
-                .maxOrNull()
-            if (aliasRead != null) {
-                storedReads[peerKey] = maxOf(storedReads[peerKey] ?: Long.MIN_VALUE, aliasRead)
+        try {
+            val storedReads = conversationReadRepository.getAllReads()
+                .mapKeys { PeerIdentity.normalize(it.key) }
+                .toMutableMap()
+            _knownPeers.value.forEach { peer ->
+                val peerKey = PeerIdentity.normalize(peer.peerId)
+                val aliasRead = listOfNotNull(peer.peerId, peer.bluetoothAddress)
+                    .mapNotNull { storedReads[PeerIdentity.normalize(it)] }
+                    .maxOrNull()
+                if (aliasRead != null) {
+                    storedReads[peerKey] = maxOf(storedReads[peerKey] ?: Long.MIN_VALUE, aliasRead)
+                }
             }
+            _conversationReads.value = storedReads
+        } catch (e: Throwable) {
+            android.util.Log.e("MainViewModel", "Failed to load conversation reads on startup: ${e.message}", e)
+            _conversationReads.value = emptyMap()
         }
-        _conversationReads.value = storedReads
 
-        restoreTrekState()
-        refreshSosState()
-        restoreSosEscalations()
-        refreshMemberEvents()
+        try {
+            restoreTrekState()
+        } catch (e: Throwable) {
+            android.util.Log.e("MainViewModel", "Failed to restore trek state on startup: ${e.message}", e)
+        }
+
+        try {
+            refreshSosState()
+        } catch (e: Throwable) {
+            android.util.Log.e("MainViewModel", "Failed to refresh SOS state on startup: ${e.message}", e)
+        }
+
+        try {
+            restoreSosEscalations()
+        } catch (e: Throwable) {
+            android.util.Log.e("MainViewModel", "Failed to restore SOS escalations on startup: ${e.message}", e)
+        }
+
+        try {
+            refreshMemberEvents()
+        } catch (e: Throwable) {
+            android.util.Log.e("MainViewModel", "Failed to refresh member events on startup: ${e.message}", e)
+        }
+
         startMemberMonitor()
 
         refreshPermissions()
 
         // Sync topology, route recovery, and persist peers
         peerManager.onPeerDiscovered = { peer ->
-            if (!peerManager.isSelfNode(peer.peerId)) {
-                persistPeer(peer)
-                topologyGraph.addEdge(localNodeId, peer.peerId)
-                _adjacencyList.value = topologyGraph.getSnapshot()
-                val directRoute = Route.direct(localNodeId, peer.peerId)
-                routeRepository.saveRoute(directRoute)
-                _routes.value = routeRepository.getAllValidRoutes()
-                storeAndForwardEngine.triggerImmediateCheck()
-                messageForwarder.flushRelayQueue()
-                broadcastTopologyGossip()
-                broadcastLocationIfEnabled()
-                refreshMemberPresence()
+            try {
+                if (!peerManager.isSelfNode(peer.peerId)) {
+                    persistPeer(peer)
+                    topologyGraph.addEdge(localNodeId, peer.peerId)
+                    _adjacencyList.value = topologyGraph.getSnapshot()
+                    val directRoute = Route.direct(localNodeId, peer.peerId)
+                    routeRepository.saveRoute(directRoute)
+                    _routes.value = routeRepository.getAllValidRoutes()
+                    storeAndForwardEngine.triggerImmediateCheck()
+                    messageForwarder.flushRelayQueue()
+                    broadcastTopologyGossip()
+                    broadcastLocationIfEnabled()
+                    refreshMemberPresence()
+                }
+            } catch (e: Throwable) {
+                android.util.Log.e("MainViewModel", "Error in onPeerDiscovered callback: ${e.message}", e)
             }
         }
 
         peerManager.onPeerLost = { lostPeerId ->
-            peerRepository.updateConnectionState(lostPeerId, ConnectionState.DISCONNECTED)
-            val lostKey = PeerIdentity.normalize(lostPeerId)
-            _knownPeers.value = _knownPeers.value.map { known ->
-                if (PeerIdentity.normalize(known.peerId) == lostKey) {
-                    known.copy(connectionState = ConnectionState.DISCONNECTED)
-                } else {
-                    known
+            try {
+                peerRepository.updateConnectionState(lostPeerId, ConnectionState.DISCONNECTED)
+                val lostKey = PeerIdentity.normalize(lostPeerId)
+                _knownPeers.value = _knownPeers.value.map { known ->
+                    if (PeerIdentity.normalize(known.peerId) == lostKey) {
+                        known.copy(connectionState = ConnectionState.DISCONNECTED)
+                    } else {
+                        known
+                    }
                 }
+                // Beacon/GATT loss of a peer others still gossip about = my link
+                // died, not the node: drop only my edge so relay paths survive.
+                if (peerManager.isGossipFresh(lostPeerId)) {
+                    routeRecoveryEngine.onDirectLinkLost(lostPeerId)
+                } else {
+                    routeRecoveryEngine.onNodeLost(lostPeerId)
+                }
+                _adjacencyList.value = topologyGraph.getSnapshot()
+                _routes.value = routeRepository.getAllValidRoutes()
+                broadcastTopologyGossip()
+                refreshMemberPresence()
+            } catch (e: Throwable) {
+                android.util.Log.e("MainViewModel", "Error in onPeerLost callback: ${e.message}", e)
             }
-            // Beacon/GATT loss of a peer others still gossip about = my link
-            // died, not the node: drop only my edge so relay paths survive.
-            if (peerManager.isGossipFresh(lostPeerId)) {
-                routeRecoveryEngine.onDirectLinkLost(lostPeerId)
-            } else {
-                routeRecoveryEngine.onNodeLost(lostPeerId)
-            }
-            _adjacencyList.value = topologyGraph.getSnapshot()
-            _routes.value = routeRepository.getAllValidRoutes()
-            broadcastTopologyGossip()
-            refreshMemberPresence()
         }
 
         // Start priority packet scheduler worker loop. The send action must
@@ -676,8 +734,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         gossipJob = viewModelScope.launch {
             while (isActive) {
                 delay(TOPOLOGY_GOSSIP_INTERVAL_MS)
-                broadcastTopologyGossip()
-                broadcastLocationIfEnabled()
+                try {
+                    broadcastTopologyGossip()
+                    broadcastLocationIfEnabled()
+                } catch (e: Exception) {
+                    android.util.Log.e("MainViewModel", "Error in periodic topology gossip: ${e.message}", e)
+                }
             }
         }
     }
@@ -1424,8 +1486,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         memberMonitorJob = viewModelScope.launch {
             while (isActive) {
                 delay(5_000L)
-                if (userPreferences.getActiveTrekId() != null) {
-                    refreshMemberPresence()
+                try {
+                    if (userPreferences.getActiveTrekId() != null) {
+                        refreshMemberPresence()
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.e("MainViewModel", "Error in member monitor: ${e.message}", e)
                 }
             }
         }
