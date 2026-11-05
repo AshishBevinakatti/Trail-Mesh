@@ -9,6 +9,7 @@ import com.example.mini_project.ble.BleManager
 import com.example.mini_project.ble.advertiser.BeaconPayload
 import com.example.mini_project.ble.protocol.MeshPacket
 import com.example.mini_project.data.database.TrailMeshDatabase
+import com.example.mini_project.data.preferences.AppTheme
 import com.example.mini_project.data.preferences.UserPreferences
 import com.example.mini_project.data.repository.ConversationReadRepository
 import com.example.mini_project.data.repository.ImageTransferRepository
@@ -764,10 +765,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cryptoForTrek(trekId: String?): CryptoManager {
+        if (!userPreferences.isEncryptionEnabled()) {
+            return CryptoManager(null)
+        }
         val scope = normalizeTrekScope(trekId)
-        if (Message.isGeneralTrek(scope)) return CryptoManager(null)
         return trekCryptoCache.getOrPut(scope) {
             CryptoManager(userPreferences.getTrekPasskey(scope))
+        }
+    }
+
+    fun setAppTheme(theme: AppTheme) {
+        userPreferences.setAppTheme(theme)
+    }
+
+    fun setEncryptionEnabled(enabled: Boolean) {
+        userPreferences.setEncryptionEnabled(enabled)
+        trekCryptoCache.clear()
+        val activeTrekId = userPreferences.getActiveTrekId() ?: Message.GENERAL_TREK_ID
+        cryptoManager = cryptoForTrek(activeTrekId)
+    }
+
+    fun updateGeneralTrekPasskey(newKey: String) {
+        userPreferences.setTrekPasskey(newKey, Message.GENERAL_TREK_ID)
+        trekCryptoCache.remove(Message.GENERAL_TREK_ID)
+        val activeTrekId = userPreferences.getActiveTrekId()
+        if (activeTrekId == null || Message.isGeneralTrek(activeTrekId)) {
+            cryptoManager = cryptoForTrek(Message.GENERAL_TREK_ID)
         }
     }
 
@@ -786,7 +809,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun restoreTrekState() {
         val activeId = userPreferences.getActiveTrekId()?.trim()?.takeIf { it.isNotBlank() }
         if (activeId == null) {
-            cryptoManager = CryptoManager(null)
+            cryptoManager = cryptoForTrek(Message.GENERAL_TREK_ID)
             refreshTrekState()
             refreshMemberPresence()
             return
@@ -911,7 +934,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             refreshMemberEvents()
         }
         userPreferences.clearActiveTrek()
-        cryptoManager = CryptoManager(null)
+        cryptoManager = cryptoForTrek(Message.GENERAL_TREK_ID)
         peerManager.clear()
         topologyGraph.clear()
         _routes.value = emptyList()
