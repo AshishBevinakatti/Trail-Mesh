@@ -7,7 +7,41 @@ This document tracks all Over-The-Air (OTA) releases published to the public rel
 
 ## Published Releases
 
-### TrailMesh v1.7.1 (Current Latest Release)
+### TrailMesh v1.8.0 (Current Latest Release)
+
+| Attribute | Value |
+|:----------|:------|
+| **Release Tag** | `v1.8.0` |
+| **Release Name** | `TrailMesh 1.8.0` |
+| **Published Date** | 2026-11-05 |
+| **Package ID** | `com.example.mini_project` |
+| **Version Code** | `14` |
+| **Version Name** | `1.8.0` |
+| **Min SDK / Target SDK** | `26` / `37` |
+| **Public Release URL** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/tag/v1.8.0 |
+| **Private Release URL** | https://github.com/AshishBevinakatti/Mini-project/releases/tag/v1.8.0 |
+| **APK Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.8.0/trailmesh.apk |
+| **Metadata Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.8.0/update.json |
+| **Checksum Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.8.0/trailmesh.apk.sha256 |
+| **APK SHA-256 Digest** | `7daac443d0116890dd941e6b1169862d4927b0d1a077a77cbfffcc13f559e9bb` |
+| **Signing Certificate SHA-256** | `5C:94:E6:5A:73:2B:36:62:C4:C1:C7:16:5C:D3:13:08:31:AA:95:EE:FF:92:CE:B7:BB:C1:FF:E5:23:91:AC:BD` |
+
+#### Published Metadata (`update.json`):
+```json
+{
+  "versionName": "1.8.0",
+  "versionCode": 14,
+  "apkFileName": "trailmesh.apk",
+  "releaseNotes": "- Offline Maps for Karnataka: download topographic trail maps before heading off-grid\n- Offline Map View: pan, zoom, and browse cached maps without a network connection\n- Trail Checkpoints: create, broadcast, and sync named checkpoints with a GPS radius\n- Arrival & Return Alerts: sound, vibration, and notification when hikers reach a checkpoint or return to base\n- Checkpoint Roll Call: see who has checked in and who is still on the trail, with descent mode support\n- Smoother GPS: 1 Hz updates with accuracy filtering, stationary deadband, bearing, and speed\n- Map Markers: live hiker, checkpoint, and route overlays on the offline map\n- Preserved offline BLE mesh routing, multi-hop relay, trek chats, images, Emergency SOS, and OTA updates",
+  "minimumSupportedVersionCode": 1,
+  "forceUpdate": false,
+  "apkSha256": "7daac443d0116890dd941e6b1169862d4927b0d1a077a77cbfffcc13f559e9bb"
+}
+```
+
+---
+
+### TrailMesh v1.7.1
 
 | Attribute | Value |
 |:----------|:------|
