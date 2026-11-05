@@ -126,7 +126,11 @@ class PeerManager(
                     "$peerId (${updatedPeer.displayName}) at ${smoothedRssi}dBm " +
                     "(stale=$wasStale, addressChanged=$addressChanged)"
             )
-            onPeerDiscovered?.invoke(updatedPeer)
+            try {
+                onPeerDiscovered?.invoke(updatedPeer)
+            } catch (e: Exception) {
+                Log.e(TAG, "Error in onPeerDiscovered callback: ${e.message}", e)
+            }
         }
     }
 
@@ -206,14 +210,22 @@ class PeerManager(
             )
             peerMap[peerId] = newPeer
             publishPeers()
-            onPeerDiscovered?.invoke(newPeer)
+            try {
+                onPeerDiscovered?.invoke(newPeer)
+            } catch (e: Exception) {
+                Log.e(TAG, "Error in onPeerDiscovered callback: ${e.message}", e)
+            }
             return
         }
         if (peer.displayName == trimmed) return
         val updated = peer.copy(displayName = trimmed)
         peerMap[peerId] = updated
         publishPeers()
-        onPeerDiscovered?.invoke(updated)
+        try {
+            onPeerDiscovered?.invoke(updated)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error in onPeerDiscovered callback: ${e.message}", e)
+        }
     }
 
     fun getPeer(peerId: String): Peer? {
@@ -250,12 +262,20 @@ class PeerManager(
                 iterator.remove()
                 gossipSeen.remove(peer.peerId)
                 changed = true
-                onPeerLost?.invoke(peer.peerId)
+                try {
+                    onPeerLost?.invoke(peer.peerId)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error in onPeerLost callback: ${e.message}", e)
+                }
             } else if (elapsed > PEER_DISCONNECT_TIMEOUT_MS && peer.connectionState == ConnectionState.CONNECTED) {
                 Log.d(TAG, "[PEER] Marking peer ${peer.peerId} disconnected (not seen for ${elapsed / 1000}s)")
                 entry.setValue(peer.copy(connectionState = ConnectionState.DISCONNECTED))
                 changed = true
-                onPeerLost?.invoke(peer.peerId)
+                try {
+                    onPeerLost?.invoke(peer.peerId)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error in onPeerLost callback: ${e.message}", e)
+                }
             }
         }
 

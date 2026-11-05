@@ -35,7 +35,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        MapConfig.initialize(this)
+        try {
+            MapConfig.initialize(this)
+        } catch (e: Exception) {
+            android.util.Log.e("MainActivity", "Failed to initialize MapConfig: ${e.message}", e)
+        }
         enableEdgeToEdge()
         hideSystemBars()
         setContent {

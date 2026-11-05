@@ -189,8 +189,13 @@ data class RouteEntity(
     fun toDomain(): Route = Route(
         source = source,
         destination = destination,
-        path = pathJson.split(",").map { it.trim() }.filter { it.isNotEmpty() },
-        hopCount = hopCount,
+        path = try {
+            pathJson.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                .ifEmpty { listOf(source, destination) }
+        } catch (e: Exception) {
+            listOf(source, destination)
+        },
+        hopCount = if (hopCount > 0) hopCount else 1,
         createdAt = createdAt,
         expiresAt = expiresAt,
         isValid = isValid
