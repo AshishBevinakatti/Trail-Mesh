@@ -472,6 +472,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // deliberately uses no key so it stays readable across treks.
         messageForwarder.cryptoProviderForTrek = { trekId -> cryptoForTrek(trekId) }
 
+        // Route all message forwarder traffic (text, SOS, relays, ACKs) through the
+        // priority packet queue so emergency SOS preempts text/images, anti-starvation applies,
+        // and BLE GATT writes are safely paced (35ms) without collisions.
+        messageForwarder.packetDispatcher = { targetAddress, packet, onComplete ->
+            if (targetAddress == null) {
+                broadcastPacket(packet)
+                onComplete(true)
+            } else {
+                val maxRetries = if (packet.header.priority == PacketPriority.HIGH) 3 else 2
+                val enqueued = packetScheduler.enqueue(
+                    packet = packet,
+                    destinationAddress = targetAddress,
+                    maxRetries = maxRetries,
+                    onSent = { onComplete(true) },
+                    onFailed = { onComplete(false) }
+                )
+                if (!enqueued) {
+                    bleManager.sendPacket(targetAddress, packet, onComplete)
+                }
+            }
+        }
+
         routeRecoveryEngine = RouteRecoveryEngine(
             localNodeId = localNodeId,
             graph = topologyGraph,
@@ -567,6 +589,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 routeRepository.saveRoute(directRoute)
                 _routes.value = routeRepository.getAllValidRoutes()
                 storeAndForwardEngine.triggerImmediateCheck()
+                messageForwarder.flushRelayQueue()
                 broadcastTopologyGossip()
                 broadcastLocationIfEnabled()
                 refreshMemberPresence()
@@ -666,8 +689,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun broadcastTopologyGossip() {
         val trekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
+        // Only advertise direct, active neighbors heard via beacons/GATT.
+        // Advertising far peers learned via gossip would create phantom 1-hop links
+        // with null MAC addresses that mask valid multi-hop relay paths.
         val neighbors = peerManager.getAllPeers()
-            .filter { !peerManager.isSelfNode(it.peerId) && it.trekId == trekId }
+            .filter {
+                !peerManager.isSelfNode(it.peerId) &&
+                it.trekId == trekId &&
+                it.bluetoothAddress != null &&
+                it.isAlive
+            }
             .map { it.peerId.trim() }
             .filter { it.isNotBlank() }
             .distinct()
@@ -711,7 +742,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val known = gossip.neighbors.filter { !peerManager.isSelfNode(it) }
         if (known.isEmpty()) return
-        topologyGraph.mergeExternalAdjacency(senderId, known)
+        topologyGraph.updateExternalAdjacency(senderId, known, localNodeId)
         _adjacencyList.value = topologyGraph.getSnapshot()
         var added = false
         for (id in known) {
@@ -720,10 +751,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 added = true
             }
         }
-        if (added) {
-            storeAndForwardEngine.processPendingRetries()
-            android.util.Log.d("MainViewModel", "[GOSSIP] Learned ${known.size} edge(s) via $senderId")
-        }
+        // Immediately evaluate pending traffic over updated or recovered topology paths
+        storeAndForwardEngine.triggerImmediateCheck()
+        messageForwarder.flushRelayQueue()
+        android.util.Log.d("MainViewModel", "[GOSSIP] Learned ${known.size} edge(s) via $senderId (added=$added)")
     }
 
     fun hasLocationPermission(): Boolean =
@@ -1072,7 +1103,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return withTimeoutOrNull(40_000L) {
             suspendCancellableCoroutine { continuation ->
                 try {
-                    bleManager.sendPacketConfirmed(targetAddress, packet) { success ->
+                    bleManager.sendPacket(targetAddress, packet) { success ->
                         if (continuation.isActive) continuation.resume(success)
                     }
                 } catch (e: Exception) {

@@ -191,6 +191,100 @@ class MessageForwarderUnitTest {
         val result = forwarder.processIncomingPacket(packet, "AA:BB:CC:01")
         // Since Bob has no bluetooth address in peerManager mock, it queues for route/transfer
         assertEquals(ForwardingResult.QUEUED_FOR_ROUTE, result)
+        assertEquals(1, forwarder.relayQueueSize)
+    }
+
+    @Test
+    fun testFlushRelayQueueForwardsWhenRouteDiscovered() {
+        val packet = MeshPacket.create(
+            type = MessageType.TEXT,
+            sourceId = "TM-ALICE",
+            destinationId = "TM-BOB",
+            trekId = "TRK-1",
+            ttl = 4,
+            payload = "Relay test".toByteArray(StandardCharsets.UTF_8)
+        )
+
+        // Arrives when no route to Bob exists
+        forwarder.processIncomingPacket(packet, "AA:BB:CC:01")
+        assertEquals(1, forwarder.relayQueueSize)
+
+        // Now Bob connects or route is discovered
+        graph.addEdge("TM-LOCAL", "TM-BOB")
+        peerManager.onBeaconReceived(
+            com.example.mini_project.ble.scanner.DiscoveredBeacon(
+                deviceAddress = "BB:BB:BB:02",
+                deviceName = "Bob",
+                rssi = -60,
+                payload = com.example.mini_project.ble.advertiser.BeaconPayload(
+                    version = 1,
+                    nodeId = "TM-BOB",
+                    trekIdHash = 0,
+                    isSosActive = false,
+                    batteryLevel = 90,
+                    displayName = "Bob"
+                )
+            ),
+            activeTrekId = "TRK-1"
+        )
+
+        var dispatchedTarget: String? = null
+        var dispatchedPacket: MeshPacket? = null
+        forwarder.packetDispatcher = { target, pkt, onComplete ->
+            dispatchedTarget = target
+            dispatchedPacket = pkt
+            onComplete(true)
+        }
+
+        forwarder.flushRelayQueue()
+        assertEquals(0, forwarder.relayQueueSize)
+        assertEquals("BB:BB:BB:02", dispatchedTarget)
+        assertEquals(packet.header.messageId, dispatchedPacket?.header?.messageId)
+    }
+
+    @Test
+    fun testOutboundTrafficUsesPacketDispatcher() {
+        peerManager.onBeaconReceived(
+            com.example.mini_project.ble.scanner.DiscoveredBeacon(
+                deviceAddress = "BB:BB:BB:02",
+                deviceName = "Bob",
+                rssi = -60,
+                payload = com.example.mini_project.ble.advertiser.BeaconPayload(
+                    version = 1,
+                    nodeId = "TM-BOB",
+                    trekIdHash = 0,
+                    isSosActive = false,
+                    batteryLevel = 90,
+                    displayName = "Bob"
+                )
+            ),
+            activeTrekId = "TRK-1"
+        )
+
+        var dispatchedTarget: String? = null
+        var dispatchedPacket: MeshPacket? = null
+        forwarder.packetDispatcher = { target, pkt, onComplete ->
+            dispatchedTarget = target
+            dispatchedPacket = pkt
+            onComplete(true)
+        }
+
+        val msg = Message(
+            messageId = UUID.randomUUID().toString(),
+            senderId = "TM-LOCAL",
+            destinationId = "TM-BOB",
+            trekId = "TRK-1",
+            type = MessageType.TEXT,
+            payload = "Hello Dispatcher",
+            status = MessageStatus.QUEUED
+        )
+        memoryRepo.saveMessage(msg)
+
+        forwarder.sendOutgoingMessage(msg) {}
+
+        assertEquals("BB:BB:BB:02", dispatchedTarget)
+        assertNotNull(dispatchedPacket)
+        assertEquals("TM-BOB", dispatchedPacket?.header?.destinationId)
     }
 
     @Test
