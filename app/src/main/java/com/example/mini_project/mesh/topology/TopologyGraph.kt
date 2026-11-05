@@ -62,8 +62,31 @@ class TopologyGraph {
     }
 
     fun mergeExternalAdjacency(sourceNode: String, reportedNeighbors: Collection<String>) {
+        updateExternalAdjacency(sourceNode, reportedNeighbors)
+    }
+
+    /**
+     * Replaces the reported adjacency list for an external node.
+     * Stale edges incident to [sourceNode] that are no longer in [reportedNeighbors]
+     * are pruned so disconnected mesh paths don't linger indefinitely.
+     * Direct edges to [localNodeId] are preserved as they are managed by local discovery.
+     */
+    fun updateExternalAdjacency(
+        sourceNode: String,
+        reportedNeighbors: Collection<String>,
+        localNodeId: String? = null
+    ) {
         addNode(sourceNode)
-        reportedNeighbors.forEach { neighbor ->
+        val reportedSet = reportedNeighbors.toSet()
+        val currentNeighbors = getNeighbors(sourceNode)
+
+        currentNeighbors.forEach { oldNeighbor ->
+            if (oldNeighbor !in reportedSet && (localNodeId == null || oldNeighbor != localNodeId)) {
+                removeEdge(sourceNode, oldNeighbor)
+            }
+        }
+
+        reportedSet.forEach { neighbor ->
             addEdge(sourceNode, neighbor)
         }
     }
