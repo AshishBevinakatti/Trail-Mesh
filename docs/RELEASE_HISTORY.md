@@ -7,7 +7,41 @@ This document tracks all Over-The-Air (OTA) releases published to the public rel
 
 ## Published Releases
 
-### TrailMesh v1.8.1 (Current Latest Release)
+### TrailMesh v1.8.2 (Current Latest Release)
+
+| Attribute | Value |
+|:----------|:------|
+| **Release Tag** | `v1.8.2` |
+| **Release Name** | `TrailMesh 1.8.2` |
+| **Published Date** | 2026-11-06 |
+| **Package ID** | `com.example.mini_project` |
+| **Version Code** | `16` |
+| **Version Name** | `1.8.2` |
+| **Min SDK / Target SDK** | `26` / `37` |
+| **Public Release URL** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/tag/v1.8.2 |
+| **Private Release URL** | https://github.com/AshishBevinakatti/Mini-project/releases/tag/v1.8.2 |
+| **APK Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.8.2/trailmesh.apk |
+| **Metadata Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.8.2/update.json |
+| **Checksum Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.8.2/trailmesh.apk.sha256 |
+| **APK SHA-256 Digest** | `1018391b95623f6e212821c7093054f0c7989dafe9646572bc7e262f29d21688` |
+| **Signing Certificate SHA-256** | `5C:94:E6:5A:73:2B:36:62:C4:C1:C7:16:5C:D3:13:08:31:AA:95:EE:FF:92:CE:B7:BB:C1:FF:E5:23:91:AC:BD` |
+
+#### Published Metadata (`update.json`):
+```json
+{
+  "versionName": "1.8.2",
+  "versionCode": 16,
+  "apkFileName": "trailmesh.apk",
+  "releaseNotes": "- Fixed a permanent startup crash loop when location sharing was enabled with an active trek\n- Resolved a MainViewModel initialization-order NullPointerException during cold start\n- Location sharing now resumes safely after the app finishes initializing\n- Preserved offline maps, trail checkpoints, BLE mesh routing, chats, images, Emergency SOS, and OTA updates",
+  "minimumSupportedVersionCode": 1,
+  "forceUpdate": false,
+  "apkSha256": "1018391b95623f6e212821c7093054f0c7989dafe9646572bc7e262f29d21688"
+}
+```
+
+---
+
+### TrailMesh v1.8.1
 
 | Attribute | Value |
 |:----------|:------|
