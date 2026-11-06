@@ -50,7 +50,7 @@ object MapConfig {
             // Fallback if preferences fail
         }
 
-        config.userAgentValue = "TrailMesh/1.8.0 (https://github.com/AshishBevinakatti/TrailMesh-Releases; contact@trailmesh.org)"
+        config.userAgentValue = "TrailMesh/1.8.1 (https://github.com/AshishBevinakatti/TrailMesh-Releases; contact@trailmesh.org)"
         config.userAgentHttpHeader = "User-Agent"
 
         val osmDir = File(appContext.filesDir, "osmdroid")

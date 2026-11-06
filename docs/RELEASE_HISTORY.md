@@ -7,7 +7,41 @@ This document tracks all Over-The-Air (OTA) releases published to the public rel
 
 ## Published Releases
 
-### TrailMesh v1.8.0 (Current Latest Release)
+### TrailMesh v1.8.1 (Current Latest Release)
+
+| Attribute | Value |
+|:----------|:------|
+| **Release Tag** | `v1.8.1` |
+| **Release Name** | `TrailMesh 1.8.1` |
+| **Published Date** | 2026-11-06 |
+| **Package ID** | `com.example.mini_project` |
+| **Version Code** | `15` |
+| **Version Name** | `1.8.1` |
+| **Min SDK / Target SDK** | `26` / `37` |
+| **Public Release URL** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/tag/v1.8.1 |
+| **Private Release URL** | https://github.com/AshishBevinakatti/Mini-project/releases/tag/v1.8.1 |
+| **APK Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.8.1/trailmesh.apk |
+| **Metadata Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.8.1/update.json |
+| **Checksum Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.8.1/trailmesh.apk.sha256 |
+| **APK SHA-256 Digest** | `7f388987f3579164aa6d4172d834660abf515c16107011490c23e7ac0963c453` |
+| **Signing Certificate SHA-256** | `5C:94:E6:5A:73:2B:36:62:C4:C1:C7:16:5C:D3:13:08:31:AA:95:EE:FF:92:CE:B7:BB:C1:FF:E5:23:91:AC:BD` |
+
+#### Published Metadata (`update.json`):
+```json
+{
+  "versionName": "1.8.1",
+  "versionCode": 15,
+  "apkFileName": "trailmesh.apk",
+  "releaseNotes": "- Multi-Hop Routing Fixes: resolved message forwarding issues and MAC address handling across mesh nodes\n- Database Stability: enabled SQLite Write-Ahead Logging (WAL) to eliminate lock contention\n- Crash Loop Prevention: added automatic database corruption recovery and startup safety guards\n- Atomic Route Invalidation: replaced deadlocking cursor loop with atomic SQL update\n- Preserved offline maps, trail checkpoints, BLE mesh routing, images, chats, and Emergency SOS",
+  "minimumSupportedVersionCode": 1,
+  "forceUpdate": false,
+  "apkSha256": "7f388987f3579164aa6d4172d834660abf515c16107011490c23e7ac0963c453"
+}
+```
+
+---
+
+### TrailMesh v1.8.0
 
 | Attribute | Value |
 |:----------|:------|
