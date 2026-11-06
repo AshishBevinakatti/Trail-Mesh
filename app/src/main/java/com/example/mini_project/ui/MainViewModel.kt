@@ -332,6 +332,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _activeConnectionsCount = MutableStateFlow(0)
     val activeConnectionsCount: StateFlow<Int> = _activeConnectionsCount.asStateFlow()
 
+    // Last broadcast fan-out size, observed by the SOS screen ("pulse reached N").
+    // Declared before init: location callbacks fired during construction can
+    // reach broadcastPacket() before later property initializers have run.
+    private val _lastBroadcastReach = MutableStateFlow(-1)
+    val lastBroadcastReach: StateFlow<Int> = _lastBroadcastReach.asStateFlow()
+
     // Radio status wired directly to BLE subsystem
     lateinit var isAdvertising: StateFlow<Boolean>
     lateinit var isScanning: StateFlow<Boolean>
@@ -703,8 +709,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         // Resume location sharing only if the user previously opted in and the
         // permission is still granted. Denying the optional permission must
-        // never block the rest of the app.
-        restoreLocationSharing()
+        // never block the rest of the app. Dispatch to the main looper instead
+        // of calling directly: LocationTracker.start() can emit a cached fix
+        // synchronously, and that callback must not run until construction ends.
+        viewModelScope.launch(Dispatchers.Main) {
+            restoreLocationSharing()
+        }
 
         // Pre-warm JCE crypto providers and entropy in background to avoid cold-start
         // latency spikes during first emergency SOS or encrypted message dispatch.
@@ -1150,10 +1160,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             checkpointManager.handleIncomingCheckIn(normalizedCi)
         }
     }
-
-    // Last broadcast fan-out size, observed by the SOS screen ("pulse reached N").
-    private val _lastBroadcastReach = MutableStateFlow(-1)
-    val lastBroadcastReach: StateFlow<Int> = _lastBroadcastReach.asStateFlow()
 
     /**
      * Bridges the callback-based GATT write into a suspending result so the
