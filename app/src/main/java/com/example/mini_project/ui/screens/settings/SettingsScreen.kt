@@ -1,5 +1,9 @@
 package com.example.mini_project.ui.screens.settings
 
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.net.Uri
@@ -164,6 +168,20 @@ fun SettingsScreen(
     }
 
     val deviceLocationEnabled = viewModel.isDeviceLocationEnabled()
+
+    fun getAppStorageBytes(): Long {
+    val appData = File(context.applicationInfo.dataDir)
+
+    return appData.walkTopDown()
+        .filter { it.isFile }
+        .sumOf { it.length() }
+}
+
+    val storageBytes by produceState(initialValue = 0L) {
+    value = withContext(Dispatchers.IO) {
+        getAppStorageBytes()
+    }
+}
 
     Column(
         modifier = Modifier
@@ -359,7 +377,7 @@ fun SettingsScreen(
                     iconBg = TrailMeshColors.CreamPrimary,
                     iconTint = TrailMeshColors.NatureGreenPrimary,
                     title = "Storage",
-                    subtitleValue = "145 MB used",
+                   subtitleValue = "${"%.1f".format(storageBytes / (1024.0 * 1024.0))} MB used",
                     onClick = {}
                 )
             }
