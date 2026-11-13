@@ -15,6 +15,14 @@ import com.example.mini_project.ui.screens.permissions.PermissionUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
 
 
 class BleScanner(
@@ -28,6 +36,10 @@ class BleScanner(
     }
 
     private var scanner: BluetoothLeScanner? = null
+    private val scannerScope =
+    CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+private var scanCycleJob: Job? = null
 
     private val _isScanning = MutableStateFlow(false)
     val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
@@ -82,69 +94,97 @@ class BleScanner(
         }
     }
 
-    @SuppressLint("MissingPermission")
-    fun startScanning(): Boolean {
-        if (!PermissionUtils.hasAllRequiredPermissions(context)) {
-            _lastError.value = "Missing Bluetooth permissions to scan"
-            Log.w(TAG, "[BLE_SCAN] Missing Bluetooth permissions to scan")
-            return false
-        }
 
-        if (bluetoothAdapter == null || !bluetoothAdapter.isEnabled) {
-            _lastError.value = "Bluetooth is disabled"
-            Log.w(TAG, "[BLE_SCAN] Bluetooth is disabled")
-            return false
-        }
-
-        scanner = bluetoothAdapter.bluetoothLeScanner
-        if (scanner == null) {
-            _lastError.value = "BluetoothLeScanner is unavailable"
-            return false
-        }
-
-        // Filter to only capture TrailMesh devices broadcasting our Service UUID or Manufacturer ID
-        val filterByService = ScanFilter.Builder()
-            .setServiceUuid(BleConstants.TRAILMESH_PARCEL_UUID)
-            .build()
-
-        val filterByManufacturer = ScanFilter.Builder()
-            .setManufacturerData(BleConstants.MANUFACTURER_ID, byteArrayOf())
-            .build()
-
-        val filters = listOf(filterByService, filterByManufacturer)
-
-        val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
-            .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
-            .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
-            .build()
-
-        try {
-            scanner?.startScan(filters, settings, scanCallback)
-            _isScanning.value = true
-            _lastError.value = null
-            Log.d(TAG, "[BLE_SCAN] BLE scan started successfully (MODE_BALANCED)")
-            return true
-        } catch (e: Exception) {
-            Log.e(TAG, "[BLE_SCAN] Exception while starting scan: ${e.message}", e)
-            _lastError.value = e.message
-            _isScanning.value = false
-            return false
-        }
+@SuppressLint("MissingPermission")
+fun startScanning(): Boolean {
+    if (!PermissionUtils.hasAllRequiredPermissions(context)) {
+        _lastError.value = "Missing Bluetooth permissions to scan"
+        return false
     }
 
-    @SuppressLint("MissingPermission")
-    fun stopScanning() {
-        if (_isScanning.value && scanner != null) {
+    if (bluetoothAdapter == null || !bluetoothAdapter.isEnabled) {
+        _lastError.value = "Bluetooth is disabled"
+        return false
+    }
+
+    scanner = bluetoothAdapter.bluetoothLeScanner
+    if (scanner == null) {
+        _lastError.value = "BluetoothLeScanner is unavailable"
+        return false
+    }
+
+    if (scanCycleJob?.isActive == true) return true
+
+    val filters = listOf(
+        ScanFilter.Builder()
+            .setServiceUuid(BleConstants.TRAILMESH_PARCEL_UUID)
+            .build(),
+        ScanFilter.Builder()
+            .setManufacturerData(
+                BleConstants.MANUFACTURER_ID,
+                byteArrayOf()
+            )
+            .build()
+    )
+
+    val settings = ScanSettings.Builder()
+        .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
+        .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
+        .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
+        .build()
+
+    scanCycleJob = scannerScope.launch {
+        batteryOptimizer.powerMode.collectLatest {
             try {
-                if (PermissionUtils.hasAllRequiredPermissions(context)) {
-                    scanner?.stopScan(scanCallback)
+                while (isActive) {
+                    val config = batteryOptimizer.getCurrentDutyCycle()
+
+                    try {
+                        scanner?.startScan(filters, settings, scanCallback)
+                        _isScanning.value = true
+                        _lastError.value = null
+
+                        delay(config.scanDurationMs)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "BLE scan error: ${e.message}", e)
+                        _lastError.value = e.message
+                    } finally {
+                        stopBleScan()
+                    }
+
+                    delay(config.scanRestDurationMs)
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "[BLE_SCAN] Exception while stopping scan: ${e.message}")
+            } finally {
+                stopBleScan()
             }
         }
-        _isScanning.value = false
-        Log.d(TAG, "[BLE_SCAN] BLE scan stopped")
     }
+
+    return true
+}
+
+@SuppressLint("MissingPermission")
+private fun stopBleScan() {
+    if (_isScanning.value && scanner != null) {
+        try {
+            if (PermissionUtils.hasAllRequiredPermissions(context)) {
+                scanner?.stopScan(scanCallback)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error stopping BLE scan: ${e.message}", e)
+        }
+    }
+
+    _isScanning.value = false
+}
+
+
+
+fun stopScanning() {
+    scanCycleJob?.cancel()
+    scanCycleJob = null
+    stopBleScan()
+    Log.d(TAG, "[BLE_SCAN] BLE scan stopped")
+}
+
 }
