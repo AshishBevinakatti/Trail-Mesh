@@ -5,6 +5,7 @@ import com.example.mini_project.ble.advertiser.BeaconPayload
 import com.example.mini_project.ble.scanner.DiscoveredBeacon
 import com.example.mini_project.domain.model.ConnectionState
 import com.example.mini_project.domain.model.Peer
+import com.example.mini_project.domain.model.SharedLocation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -125,7 +126,11 @@ class PeerManager(
                     "$peerId (${updatedPeer.displayName}) at ${smoothedRssi}dBm " +
                     "(stale=$wasStale, addressChanged=$addressChanged)"
             )
-            onPeerDiscovered?.invoke(updatedPeer)
+            try {
+                onPeerDiscovered?.invoke(updatedPeer)
+            } catch (e: Exception) {
+                Log.e(TAG, "Error in onPeerDiscovered callback: ${e.message}", e)
+            }
         }
     }
 
@@ -166,6 +171,32 @@ class PeerManager(
         return System.currentTimeMillis() - seen < GOSSIP_FRESHNESS_MS
     }
 
+    /**
+     * Apply a GPS position received from a peer. Passing null clears it (used
+     * when the peer turns location sharing off). Locations are runtime-only;
+     * they are never written to the peers table.
+     */
+    fun updatePeerLocation(peerId: String, location: SharedLocation?) {
+        val id = peerId.trim()
+        if (id.isBlank() || isSelfNode(id)) return
+        val peer = peerMap[id] ?: return
+        val safeLocation = location?.takeIf { it.canBeUsedForDistance() }
+        if (peer.location == safeLocation) return
+        peerMap[id] = peer.copy(location = safeLocation)
+        publishPeers()
+    }
+
+    fun clearPeerLocations() {
+        var changed = false
+        peerMap.entries.forEach { entry ->
+            if (entry.value.location != null) {
+                entry.setValue(entry.value.copy(location = null))
+                changed = true
+            }
+        }
+        if (changed) publishPeers()
+    }
+
     fun updatePeerDisplayName(peerId: String, newName: String) {
         val trimmed = newName.trim()
         if (trimmed.isBlank()) return
@@ -179,14 +210,22 @@ class PeerManager(
             )
             peerMap[peerId] = newPeer
             publishPeers()
-            onPeerDiscovered?.invoke(newPeer)
+            try {
+                onPeerDiscovered?.invoke(newPeer)
+            } catch (e: Exception) {
+                Log.e(TAG, "Error in onPeerDiscovered callback: ${e.message}", e)
+            }
             return
         }
         if (peer.displayName == trimmed) return
         val updated = peer.copy(displayName = trimmed)
         peerMap[peerId] = updated
         publishPeers()
-        onPeerDiscovered?.invoke(updated)
+        try {
+            onPeerDiscovered?.invoke(updated)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error in onPeerDiscovered callback: ${e.message}", e)
+        }
     }
 
     fun getPeer(peerId: String): Peer? {
@@ -223,12 +262,20 @@ class PeerManager(
                 iterator.remove()
                 gossipSeen.remove(peer.peerId)
                 changed = true
-                onPeerLost?.invoke(peer.peerId)
+                try {
+                    onPeerLost?.invoke(peer.peerId)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error in onPeerLost callback: ${e.message}", e)
+                }
             } else if (elapsed > PEER_DISCONNECT_TIMEOUT_MS && peer.connectionState == ConnectionState.CONNECTED) {
                 Log.d(TAG, "[PEER] Marking peer ${peer.peerId} disconnected (not seen for ${elapsed / 1000}s)")
                 entry.setValue(peer.copy(connectionState = ConnectionState.DISCONNECTED))
                 changed = true
-                onPeerLost?.invoke(peer.peerId)
+                try {
+                    onPeerLost?.invoke(peer.peerId)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error in onPeerLost callback: ${e.message}", e)
+                }
             }
         }
 

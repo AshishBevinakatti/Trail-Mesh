@@ -62,9 +62,12 @@ The agent must transition to `RELEASE_APPROVED` and execute the canonical releas
 7. **Compute Checksum:** Generate `sha256sum trailmesh.apk > trailmesh.apk.sha256`.
 8. **Generate `update.json`:** Include `versionName`, `versionCode`, `apkFileName`, `releaseNotes`, `minimumSupportedVersionCode`, `forceUpdate`, and `apkSha256`.
 9. **Commit & Tag in Private Repository:** Commit version bump and create annotated tag `vX.Y.Z` in `AshishBevinakatti/Mini-project`.
-10. **Publish to Public Repository:** Create GitHub Release `vX.Y.Z` in `AshishBevinakatti/TrailMesh-Releases` attaching exactly the 3 assets (`trailmesh.apk`, `update.json`, `trailmesh.apk.sha256`).
-11. **Post-Publication Validation:** Verify with unauthenticated HTTP GET requests that the release is live, public, and checksum-verified.
-12. **Transition State:** Transition to `RELEASE_PUBLISHED` and report the release URL, APK URL, version details, and verification output.
+10. **Publish to BOTH Repositories:** Create GitHub Release `vX.Y.Z` and upload all 3 assets (`trailmesh.apk`, `update.json`, `trailmesh.apk.sha256`) to **BOTH**:
+    - Private source repository: `AshishBevinakatti/Mini-project`
+    - Public distribution repository: `AshishBevinakatti/TrailMesh-Releases`
+    *(Use `python3 scripts/release_manager.py publish --tag vX.Y.Z ...` for automated multi-repo deployment).*
+11. **Post-Publication Validation:** Verify release parity and asset presence across both repositories using `python3 scripts/release_manager.py verify --tag vX.Y.Z`, and verify unauthenticated HTTP GET requests against the public endpoint.
+12. **Transition State:** Transition to `RELEASE_PUBLISHED` and report the release URLs on both repositories, APK download URLs, version details, and verification output.
 
 ### Option B: User Declines or Postpones the Release
 

@@ -109,4 +109,71 @@ class TopologyGossipUnitTest {
             manager.destroy()
         }
     }
+
+    @Test
+    fun testDynamicTopologyEdgePruningOnUpdatedGossip() {
+        val graph = TopologyGraph()
+        graph.addEdge("TM-A", "TM-B")
+
+        // 1. Initial gossip: B connects to C
+        graph.updateExternalAdjacency("TM-B", listOf("TM-A", "TM-C"), "TM-A")
+        val routeToC = BfsRouter.findShortestRoute(graph, "TM-A", "TM-C")
+        assertNotNull(routeToC)
+        assertEquals(listOf("TM-A", "TM-B", "TM-C"), routeToC?.path)
+
+        // 2. Updated gossip: C disconnected from B, now D is connected to B
+        graph.updateExternalAdjacency("TM-B", listOf("TM-A", "TM-D"), "TM-A")
+
+        // C must no longer be reachable through B
+        assertNull(BfsRouter.findShortestRoute(graph, "TM-A", "TM-C"))
+
+        // D is now reachable through B
+        val routeToD = BfsRouter.findShortestRoute(graph, "TM-A", "TM-D")
+        assertNotNull(routeToD)
+        assertEquals(listOf("TM-A", "TM-B", "TM-D"), routeToD?.path)
+
+        // Direct edge between TM-A and TM-B must remain intact
+        assertTrue(graph.getNeighbors("TM-A").contains("TM-B"))
+    }
+
+    @Test
+    fun testDirectNeighborGossipFilterExcludesGossipedFarPeers() {
+        val manager = PeerManager("TM-A")
+        try {
+            // Direct beacon peer
+            manager.onBeaconReceived(
+                com.example.mini_project.ble.scanner.DiscoveredBeacon(
+                    deviceAddress = "BB:BB:BB:02",
+                    deviceName = "Bob",
+                    rssi = -65,
+                    payload = com.example.mini_project.ble.advertiser.BeaconPayload(
+                        version = 1,
+                        nodeId = "TM-B",
+                        trekIdHash = com.example.mini_project.ble.advertiser.BeaconPayload.computeTrekHash("TRK-1"),
+                        isSosActive = false,
+                        batteryLevel = 90,
+                        displayName = "Bob"
+                    )
+                ),
+                activeTrekId = "TRK-1"
+            )
+
+            // Gossiped far peer (never heard beacon, no Bluetooth MAC)
+            manager.noteGossipedPeer("TM-C", "Charlie", "TRK-1")
+
+            val directNeighbors = manager.getAllPeers()
+                .filter {
+                    !manager.isSelfNode(it.peerId) &&
+                        it.trekId == "TRK-1" &&
+                        it.bluetoothAddress != null &&
+                        it.isAlive
+                }
+                .map { it.peerId.trim() }
+
+            // Must include direct peer B and EXCLUDE far peer C
+            assertEquals(listOf("TM-B"), directNeighbors)
+        } finally {
+            manager.destroy()
+        }
+    }
 }

@@ -46,12 +46,16 @@ class UserPreferences(context: Context) {
 
     private val _sosAckTimeoutFlow = MutableStateFlow(getSosAckTimeoutMs())
     val sosAckTimeoutFlow: StateFlow<Long> = _sosAckTimeoutFlow.asStateFlow()
-
     private val _appThemeFlow = MutableStateFlow(getAppTheme())
     val appThemeFlow: StateFlow<AppTheme> = _appThemeFlow.asStateFlow()
 
     private val _encryptionEnabledFlow = MutableStateFlow(isEncryptionEnabled())
     val encryptionEnabledFlow: StateFlow<Boolean> = _encryptionEnabledFlow.asStateFlow()
+
+    private val _locationSharingEnabledFlow =
+        MutableStateFlow(isLocationSharingEnabled())
+    val locationSharingEnabledFlow: StateFlow<Boolean> =
+        _locationSharingEnabledFlow.asStateFlow()
 
     companion object {
         private const val PREFS_NAME = "trailmesh_prefs"
@@ -63,49 +67,84 @@ class UserPreferences(context: Context) {
         private const val KEY_TREK_PASSKEY = "key_trek_passkey"
         private const val KEY_SOS_ACK_TIMEOUT = "key_sos_ack_timeout_ms"
         private const val KEY_APP_THEME = "key_app_theme"
-        private const val KEY_SECURITY_ENCRYPTION_ENABLED = "key_security_encryption_enabled"
+        private const val KEY_SECURITY_ENCRYPTION_ENABLED =
+            "key_security_encryption_enabled"
+        private const val KEY_LOCATION_SHARING = "key_location_sharing"
 
-        const val DEFAULT_GENERAL_TREK_KEY = "TrailMesh-General-Default-Passkey-2026"
+        const val DEFAULT_GENERAL_TREK_KEY =
+            "TrailMesh-General-Default-Passkey-2026"
     }
 
     fun getNodeId(): String {
-        var id = prefs.getString(KEY_NODE_ID, null)
+        var id = try {
+            prefs.getString(KEY_NODE_ID, null)
+        } catch (e: Exception) {
+            null
+        }
         if (id.isNullOrBlank()) {
             // Generate a compact 6-character hex ID: "TM-" + 3 hex chars e.g. "TM-A4F"
             val randomUuid = UUID.randomUUID().toString().replace("-", "").take(3).uppercase()
             id = "TM-$randomUuid"
-            prefs.edit().putString(KEY_NODE_ID, id).apply()
+            try {
+                prefs.edit().putString(KEY_NODE_ID, id).apply()
+            } catch (e: Exception) {
+                // Ignore persistence failure
+            }
         } else if (id.length > 6) {
             // Normalize legacy 11-char IDs to 6 chars for complete parity with BLE beacon payload
             id = id.take(6)
-            prefs.edit().putString(KEY_NODE_ID, id).apply()
+            try {
+                prefs.edit().putString(KEY_NODE_ID, id).apply()
+            } catch (e: Exception) {
+                // Ignore persistence failure
+            }
         }
         return id
     }
 
     fun getDisplayName(): String {
-        val suffix = getNodeId().removePrefix("TM-").takeLast(3)
-        return prefs.getString(KEY_DISPLAY_NAME, "Trekker-$suffix") ?: "Trekker"
+        return try {
+            val suffix = getNodeId().removePrefix("TM-").takeLast(3)
+            prefs.getString(KEY_DISPLAY_NAME, "Trekker-$suffix") ?: "Trekker"
+        } catch (e: Exception) {
+            "Trekker"
+        }
     }
 
     fun setDisplayName(name: String) {
-        prefs.edit().putString(KEY_DISPLAY_NAME, name.trim()).apply()
+        try {
+            prefs.edit().putString(KEY_DISPLAY_NAME, name.trim()).apply()
+        } catch (e: Exception) {
+            // Ignore persistence failure
+        }
         _displayNameFlow.value = name.trim()
     }
 
     fun getActiveTrekId(): String? {
-        return prefs.getString(KEY_ACTIVE_TREK_ID, null)
+        return try {
+            prefs.getString(KEY_ACTIVE_TREK_ID, null)
+        } catch (e: Exception) {
+            null
+        }
     }
 
     fun getActiveTrekName(): String? {
-        return prefs.getString(KEY_ACTIVE_TREK_NAME, null)
+        return try {
+            prefs.getString(KEY_ACTIVE_TREK_NAME, null)
+        } catch (e: Exception) {
+            null
+        }
     }
 
     fun setActiveTrek(trekId: String?, trekName: String?) {
-        prefs.edit()
-            .putString(KEY_ACTIVE_TREK_ID, trekId)
-            .putString(KEY_ACTIVE_TREK_NAME, trekName)
-            .apply()
+        try {
+            prefs.edit()
+                .putString(KEY_ACTIVE_TREK_ID, trekId)
+                .putString(KEY_ACTIVE_TREK_NAME, trekName)
+                .apply()
+        } catch (e: Exception) {
+            // Ignore persistence failure
+        }
         _activeTrekIdFlow.value = trekId
         _activeTrekNameFlow.value = trekName
     }
@@ -205,16 +244,45 @@ class UserPreferences(context: Context) {
         _encryptionEnabledFlow.value = enabled
     }
 
+    fun isLocationSharingEnabled(): Boolean =
+        try {
+            prefs.getBoolean(KEY_LOCATION_SHARING, false)
+        } catch (e: Exception) {
+            false
+        }
+
+    fun setLocationSharingEnabled(enabled: Boolean) {
+        try {
+            prefs.edit().putBoolean(KEY_LOCATION_SHARING, enabled).apply()
+        } catch (e: Exception) {
+            // Ignore persistence failure
+        }
+        _locationSharingEnabledFlow.value = enabled
+    }
+    
+
     fun isSosActive(): Boolean {
-        return prefs.getBoolean(KEY_IS_SOS_ACTIVE, false)
+        return try {
+            prefs.getBoolean(KEY_IS_SOS_ACTIVE, false)
+        } catch (e: Exception) {
+            false
+        }
     }
 
     fun setSosActive(active: Boolean) {
-        prefs.edit().putBoolean(KEY_IS_SOS_ACTIVE, active).apply()
+        try {
+            prefs.edit().putBoolean(KEY_IS_SOS_ACTIVE, active).apply()
+        } catch (e: Exception) {
+            // Ignore persistence failure
+        }
     }
 
     fun getSosAckTimeoutMs(): Long {
-        val stored = prefs.getLong(KEY_SOS_ACK_TIMEOUT, SosIncident.DEFAULT_ACK_TIMEOUT_MS)
+        val stored = try {
+            prefs.getLong(KEY_SOS_ACK_TIMEOUT, SosIncident.DEFAULT_ACK_TIMEOUT_MS)
+        } catch (e: Exception) {
+            SosIncident.DEFAULT_ACK_TIMEOUT_MS
+        }
         return stored.coerceIn(SosIncident.MIN_ACK_TIMEOUT_MS, SosIncident.MAX_ACK_TIMEOUT_MS)
     }
 
@@ -223,7 +291,11 @@ class UserPreferences(context: Context) {
             SosIncident.MIN_ACK_TIMEOUT_MS,
             SosIncident.MAX_ACK_TIMEOUT_MS
         )
-        prefs.edit().putLong(KEY_SOS_ACK_TIMEOUT, clamped).apply()
+        try {
+            prefs.edit().putLong(KEY_SOS_ACK_TIMEOUT, clamped).apply()
+        } catch (e: Exception) {
+            // Ignore persistence failure
+        }
         _sosAckTimeoutFlow.value = clamped
     }
 }

@@ -61,6 +61,7 @@ class RouteRecoveryEngine(
                 onRouteBroken?.invoke(localNodeId, message.destinationId)
             }
         }
+        messageForwarder.flushRelayQueue()
     }
 
     /**
@@ -104,6 +105,7 @@ class RouteRecoveryEngine(
                 onRouteBroken?.invoke(localNodeId, destination)
             }
         }
+        messageForwarder.flushRelayQueue()
     }
 
     /**
@@ -126,5 +128,6 @@ class RouteRecoveryEngine(
                 }
             }
         }
+        messageForwarder.flushRelayQueue()
     }
 }

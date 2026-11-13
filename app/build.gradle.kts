@@ -15,8 +15,8 @@ android {
         applicationId = "com.example.mini_project"
         minSdk = 26
         targetSdk = 37
-        versionCode = 9
-        versionName = "1.5.0"
+        versionCode = 16
+        versionName = "1.8.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -66,6 +66,7 @@ dependencies {
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
+    implementation(libs.osmdroid.android)
     testImplementation(libs.junit)
     // Android provides org.json at runtime; this JVM copy makes release parsing testable.
     testImplementation("org.json:json:20240303")

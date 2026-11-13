@@ -98,7 +98,7 @@ fun NotificationsScreen(
                 TrailNotification(
                     id = "peer_${peer.peerId}",
                     title = "Nearby Companion in Range",
-                    message = "${peer.displayName} is in BLE range (${peer.proximity.name.lowercase().replaceFirstChar { it.uppercase() }}).",
+                    message = "${peer.displayName} is in BLE range (${peer.proximity.label}).",
                     timestamp = timeFormat.format(Date(peer.lastSeen)),
                     category = "SYSTEM",
                     icon = Icons.Default.NearMe,

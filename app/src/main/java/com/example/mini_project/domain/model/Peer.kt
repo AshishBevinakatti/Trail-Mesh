@@ -10,7 +10,9 @@ data class Peer(
     val batteryLevel: Int? = null,
     val capabilities: List<String> = listOf("TEXT", "IMAGE", "SOS", "RELAY"),
     val protocolVersion: Int = 1,
-    val bluetoothAddress: String? = null
+    val bluetoothAddress: String? = null,
+    /** Runtime-only GPS position shared by this peer; never persisted. */
+    val location: SharedLocation? = null
 ) {
     val proximity: ProximityLevel
         get() = ProximityLevel.fromRssi(rssi)

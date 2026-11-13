@@ -44,6 +44,84 @@ class MessageForwarder(
         // Beacon range exceeds GATT range: after a direct-write failure the
         // "direct" edge is distrusted for this long so traffic relays instead.
         const val DIRECT_COOLDOWN_MS = 60_000L
+        const val RELAY_QUEUE_TTL_MS = 5 * 60 * 1000L
+        const val MAX_RELAY_QUEUE_CAPACITY = 256
+    }
+
+    /**
+     * Unified packet dispatcher: when set (e.g. from MainViewModel), all
+     * outgoing and relayed traffic is routed through the PriorityPacketScheduler
+     * queue with anti-starvation and BLE pacing. Null falls back to direct BleManager.
+     */
+    var packetDispatcher: ((targetAddress: String?, packet: MeshPacket, onComplete: (Boolean) -> Unit) -> Unit)? = null
+
+    data class QueuedRelayPacket(
+        val packet: MeshPacket,
+        val senderAddress: String,
+        val receivedAt: Long = System.currentTimeMillis()
+    )
+
+    private val relayQueue = ConcurrentHashMap<UUID, QueuedRelayPacket>()
+    val relayQueueSize: Int get() = relayQueue.size
+
+    internal fun dispatchPacket(
+        targetAddress: String,
+        packet: MeshPacket,
+        onComplete: (Boolean) -> Unit
+    ) {
+        val dispatcher = packetDispatcher
+        if (dispatcher != null) {
+            dispatcher(targetAddress, packet, onComplete)
+        } else if (bleManager != null) {
+            bleManager?.sendPacket(targetAddress, packet, onComplete)
+        } else {
+            onComplete(false)
+        }
+    }
+
+    internal fun bufferRelayPacket(packet: MeshPacket, senderAddress: String) {
+        if (relayQueue.size >= MAX_RELAY_QUEUE_CAPACITY) {
+            val oldest = relayQueue.entries.minByOrNull { it.value.receivedAt }
+            oldest?.let { relayQueue.remove(it.key) }
+        }
+        relayQueue[packet.header.messageId] = QueuedRelayPacket(packet, senderAddress)
+        Log.d(TAG, "[FWD] Buffered packet ${packet.header.messageId} in store-and-forward relay queue (queue size: ${relayQueue.size})")
+    }
+
+    fun flushRelayQueue(now: Long = System.currentTimeMillis()) {
+        if (relayQueue.isEmpty()) return
+        val iterator = relayQueue.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            val queued = entry.value
+            val packet = queued.packet
+
+            if (now - queued.receivedAt > RELAY_QUEUE_TTL_MS) {
+                iterator.remove()
+                Log.d(TAG, "[FWD] Pruned expired relay packet ${packet.header.messageId}")
+                continue
+            }
+
+            val destination = packet.header.destinationId.trim()
+            val route = BfsRouter.findShortestRoute(graph, localNodeId, destination)
+            if (route != null) {
+                val nextHopId = route.nextHopAfter(localNodeId)
+                val nextHopPeer = nextHopId?.let { peerManager.getPeer(it) }
+                val nextHopAddress = nextHopPeer?.bluetoothAddress
+                if (nextHopAddress != null) {
+                    iterator.remove()
+                    Log.d(TAG, "[FWD] Flushing buffered relay packet ${packet.header.messageId} to $nextHopId")
+                    dispatchPacket(nextHopAddress, packet) { success ->
+                        Log.d(TAG, "[FWD] Buffered relay flush result for ${packet.header.messageId}: success=$success")
+                        if (success) {
+                            sendHopAckToPreviousHop(queued.senderAddress, packet.header.messageId, packet.header.trekId)
+                        } else {
+                            bufferRelayPacket(packet, queued.senderAddress)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /** Legacy/global crypto supplied by callers (null = plaintext, e.g. tests). */
@@ -221,7 +299,7 @@ class MessageForwarder(
 
             if (targets.isNotEmpty()) {
                 targets.forEach { address ->
-                    bleManager?.sendPacket(address, packet) { success ->
+                    dispatchPacket(address, packet) { success ->
                         Log.d(TAG, "[FWD] Broadcast sent to $address: $success")
                     }
                 }
@@ -319,7 +397,12 @@ class MessageForwarder(
             com.example.mini_project.ble.protocol.PacketSerializer.serialize(packet).size
         } catch (e: Exception) { -1 }
         Log.d(TAG, "[FWD] Direct send ${message.messageId} -> $directAddress (${packet.payload.size}B payload, ${packetSize}B on wire, ttl=${packet.header.ttl})")
-        bleManager?.sendPacket(directAddress, packet) { success ->
+        if (bleManager == null && packetDispatcher == null) {
+            updateStatus(message.messageId, MessageStatus.QUEUED)
+            onComplete(MessageStatus.QUEUED)
+            return
+        }
+        dispatchPacket(directAddress, packet) { success ->
             if (success) {
                 clearDirectFailure(destKey)
                 updateStatus(message.messageId, MessageStatus.SENDING)
@@ -336,9 +419,6 @@ class MessageForwarder(
                     onComplete(MessageStatus.RETRYING)
                 }
             }
-        } ?: run {
-            updateStatus(message.messageId, MessageStatus.QUEUED)
-            onComplete(MessageStatus.QUEUED)
         }
     }
 
@@ -374,7 +454,7 @@ class MessageForwarder(
         )
         updateStatus(message.messageId, MessageStatus.SENDING)
         Log.d(TAG, "[FWD] Relay send ${message.messageId} via $nextHopId (route ${route.path.joinToString(" -> ")})")
-        bleManager?.sendPacket(nextHopAddress, packet) { success ->
+        dispatchPacket(nextHopAddress, packet) { success ->
             val finalStatus = if (success) MessageStatus.FORWARDED else MessageStatus.RETRYING
             updateStatus(message.messageId, finalStatus)
             onComplete(finalStatus)
@@ -443,9 +523,8 @@ class MessageForwarder(
             return ForwardingResult.QUEUED_FOR_ROUTE
         }
 
-        val ble = bleManager
-        if (ble == null) {
-            Log.d(TAG, "[FWD] E2E ACK ${packet.header.messageId} -> '$destination' resolved to ${targets.first()} (no BLE in this context)")
+        if (bleManager == null && packetDispatcher == null) {
+            Log.d(TAG, "[FWD] E2E ACK ${packet.header.messageId} -> '$destination' resolved to ${targets.first()} (no BLE/dispatcher in this context)")
             return ForwardingResult.RELAYED
         }
 
@@ -460,7 +539,7 @@ class MessageForwarder(
                 "[FWD] Relaying E2E ACK ${packet.header.messageId} -> '$destination' via $address " +
                     "(attempt ${index + 1}/${targets.size}, learned=$learnedAddress, bfs=${route?.path?.joinToString(" -> ")})"
             )
-            ble.sendPacket(address, relayed) { ok ->
+            dispatchPacket(address, relayed) { ok ->
                 Log.d(TAG, "[FWD] E2E ACK relay ${packet.header.messageId} -> $address: gattOk=$ok")
                 if (!ok) tryTarget(index + 1)
             }
@@ -615,7 +694,7 @@ class MessageForwarder(
                     connectedPeers.forEach { peer ->
                         val addr = peer.bluetoothAddress
                         if (addr != null && addr != senderAddress && peer.peerId != packet.header.sourceId) {
-                            bleManager?.sendPacket(addr, relayedPacket) {}
+                            dispatchPacket(addr, relayedPacket) {}
                         }
                     }
                 }
@@ -640,9 +719,13 @@ class MessageForwarder(
                 val nextHopPeer = nextHopId?.let { peerManager.getPeer(it) }
 
                 if (nextHopPeer != null && nextHopPeer.bluetoothAddress != null) {
-                    bleManager?.sendPacket(nextHopPeer.bluetoothAddress, relayedPacket) { success ->
-                        Log.d(TAG, "[FWD] Relayed packet ${packet.header.messageId} to $nextHopId: gattOk=$success")
-                        if (success) sendHopAckToPreviousHop(senderAddress, packet.header.messageId, packet.header.trekId)
+                    dispatchPacket(nextHopPeer.bluetoothAddress, relayedPacket) { success ->
+                        Log.d(TAG, "[FWD] Relayed packet ${packet.header.messageId} to $nextHopId: success=$success")
+                        if (success) {
+                            sendHopAckToPreviousHop(senderAddress, packet.header.messageId, packet.header.trekId)
+                        } else {
+                            bufferRelayPacket(relayedPacket, senderAddress)
+                        }
                     }
                     return ForwardingResult.RELAYED
                 } else {
@@ -652,6 +735,7 @@ class MessageForwarder(
 
             // Cannot forward immediately -> Buffer in Store-and-Forward
             Log.d(TAG, "[FWD] Intermediate relay broken. Buffering packet ${packet.header.messageId}")
+            bufferRelayPacket(relayedPacket, senderAddress)
             return ForwardingResult.QUEUED_FOR_ROUTE
         }
     }
@@ -709,9 +793,8 @@ class MessageForwarder(
             return
         }
 
-        val ble = bleManager
-        if (ble == null) {
-            Log.d(TAG, "[FWD] E2E ACK $messageId -> $destination resolved to ${targets.first()} (no BLE in this context)")
+        if (bleManager == null && packetDispatcher == null) {
+            Log.d(TAG, "[FWD] E2E ACK $messageId -> $destination resolved to ${targets.first()} (no BLE/dispatcher in this context)")
             return
         }
 
@@ -721,7 +804,7 @@ class MessageForwarder(
                 return
             }
             val address = targets[index]
-            ble.sendPacket(address, ackPacket) { ok ->
+            dispatchPacket(address, ackPacket) { ok ->
                 Log.d(
                     TAG,
                     "[FWD] E2E ACK $messageId -> $destination via $address " +
@@ -751,9 +834,9 @@ class MessageForwarder(
             payload = payload
         )
         try {
-            // Send directly: BleManager.sendPacket routes by address; destinationId
-            // inside is informational for hop-acks (original ID is in payload).
-            bleManager?.sendPacket(previousHopAddress, ackPacket) { ok ->
+            // Send directly: BleManager.sendPacket/dispatcher routes by address;
+            // destinationId inside is informational for hop-acks (original ID is in payload).
+            dispatchPacket(previousHopAddress, ackPacket) { ok ->
                 Log.d(TAG, "[FWD] HOP ACK $messageId -> $previousHopAddress: gattOk=$ok")
             }
         } catch (e: Exception) {

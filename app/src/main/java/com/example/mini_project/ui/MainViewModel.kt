@@ -11,6 +11,7 @@ import com.example.mini_project.ble.protocol.MeshPacket
 import com.example.mini_project.data.database.TrailMeshDatabase
 import com.example.mini_project.data.preferences.AppTheme
 import com.example.mini_project.data.preferences.UserPreferences
+import com.example.mini_project.data.repository.CheckpointRepository
 import com.example.mini_project.data.repository.ConversationReadRepository
 import com.example.mini_project.data.repository.ImageTransferRepository
 import com.example.mini_project.data.repository.MemberEventRepository
@@ -20,6 +21,8 @@ import com.example.mini_project.data.repository.RouteRepository
 import com.example.mini_project.data.repository.SosRepository
 import com.example.mini_project.data.repository.TrekRepository
 import com.example.mini_project.domain.conversation.ConversationBuilder
+import com.example.mini_project.domain.geo.GeoDistance
+import com.example.mini_project.domain.model.CheckpointCheckIn
 import com.example.mini_project.domain.model.ConnectionState
 import com.example.mini_project.domain.model.Conversation
 import com.example.mini_project.domain.model.ImageTransfer
@@ -34,6 +37,7 @@ import com.example.mini_project.domain.model.PacketPriority
 import com.example.mini_project.domain.model.Peer
 import com.example.mini_project.domain.model.PeerIdentity
 import com.example.mini_project.domain.model.Route
+import com.example.mini_project.domain.model.SharedLocation
 import com.example.mini_project.domain.model.SosAcknowledgement
 import com.example.mini_project.domain.model.SosAckType
 import com.example.mini_project.domain.model.SosIncident
@@ -41,17 +45,22 @@ import com.example.mini_project.domain.model.SosStatus
 import com.example.mini_project.domain.model.TransferStatus
 import com.example.mini_project.domain.model.TransferTransport
 import com.example.mini_project.domain.model.Trek
+import com.example.mini_project.domain.model.TrekCheckpoint
 import com.example.mini_project.domain.model.TrekPrivacy
+import com.example.mini_project.mesh.checkpoint.CheckpointManager
+import com.example.mini_project.mesh.checkpoint.CheckpointProtocol
 import com.example.mini_project.mesh.forwarding.DuplicatePacketFilter
 import com.example.mini_project.mesh.forwarding.ForwardingResult
 import com.example.mini_project.mesh.forwarding.MessageForwarder
 import com.example.mini_project.mesh.forwarding.StoreAndForwardEngine
 import com.example.mini_project.mesh.peer.PeerManager
+import com.example.mini_project.mesh.presence.LocationProtocol
 import com.example.mini_project.mesh.presence.MemberEventProtocol
 import com.example.mini_project.mesh.presence.PresenceEvaluator
 import com.example.mini_project.mesh.recovery.RouteRecoveryEngine
 import com.example.mini_project.mesh.routing.BfsRouter
 import com.example.mini_project.mesh.topology.TopologyGraph
+import com.example.mini_project.location.LocationTracker
 import com.example.mini_project.resource.battery.BatteryOptimizer
 import com.example.mini_project.resource.battery.PowerMode
 import com.example.mini_project.security.CryptoManager
@@ -89,6 +98,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -111,6 +121,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val conversationReadRepository = ConversationReadRepository(database)
     val sosRepository = SosRepository(database)
     val memberEventRepository = MemberEventRepository(database)
+    val checkpointRepository = CheckpointRepository(database)
+    lateinit var checkpointManager: CheckpointManager
 
     private val trekCryptoCache = ConcurrentHashMap<String, CryptoManager>()
 
@@ -144,6 +156,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         get() = sosManager.isLocalSosActive
 
     val peerManager = PeerManager(localNodeId = localNodeId, scope = viewModelScope)
+    val offlineMapManager = com.example.mini_project.map.OfflineMapManager(application)
+
+    private val _myLocation = MutableStateFlow<SharedLocation?>(null)
+    val myLocation: StateFlow<SharedLocation?> = _myLocation.asStateFlow()
+
+    private val _locationStatus = MutableStateFlow<String?>(null)
+    val locationStatus: StateFlow<String?> = _locationStatus.asStateFlow()
+
+    private val locationTracker = LocationTracker(
+        context = application,
+        onLocation = { location ->
+            _myLocation.value = location
+            if (::checkpointManager.isInitialized) {
+                checkpointManager.evaluateGeofence(
+                    location = location,
+                    localNodeId = localNodeId,
+                    localDisplayName = userPreferences.getDisplayName()
+                ) { cp, isReturn, isFinalReturn ->
+                    if (isFinalReturn) {
+                        _locationStatus.value = "Safe Return! Reached final base checkpoint (${cp.name})"
+                    } else if (isReturn) {
+                        _locationStatus.value = "Reached descent checkpoint: ${cp.name}"
+                    } else {
+                        _locationStatus.value = "Reached Checkpoint #${cp.sequenceNumber}: ${cp.name}"
+                    }
+                }
+            }
+            if (userPreferences.isLocationSharingEnabled()) {
+                _locationStatus.value = "Sharing with active trek"
+                broadcastLocationIfEnabled()
+            } else {
+                _locationStatus.value = "GPS Active (Offline Map)"
+            }
+        },
+        onStatus = { status ->
+            _locationStatus.value = status
+        }
+    )
+
+    private var lastLocationBroadcastAt = 0L
+    private var lastBroadcastLocation: SharedLocation? = null
+
     val topologyGraph = TopologyGraph()
     val duplicateFilter = DuplicatePacketFilter()
     val batteryOptimizer = BatteryOptimizer(application)
@@ -257,8 +311,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _adjacencyList = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
     val adjacencyList: StateFlow<Map<String, Set<String>>> = _adjacencyList.asStateFlow()
 
+    /**
+     * Fresh BFS route to every node currently in the topology graph.
+     *
+     * Recomputed only when the graph changes, not on every RSSI beacon, so the
+     * Hikers list can show hop counts and per-hop GPS distances cheaply.
+     */
+    val peerRoutes: StateFlow<Map<String, Route>> = _adjacencyList
+        .map { snapshot ->
+            snapshot.keys
+                .asSequence()
+                .filter { it != localNodeId }
+                .mapNotNull { peerId ->
+                    BfsRouter.findShortestRoute(topologyGraph, localNodeId, peerId)
+                        ?.let { peerId to it }
+                }
+                .toMap()
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
     private val _activeConnectionsCount = MutableStateFlow(0)
     val activeConnectionsCount: StateFlow<Int> = _activeConnectionsCount.asStateFlow()
+
+    // Last broadcast fan-out size, observed by the SOS screen ("pulse reached N").
+    // Declared before init: location callbacks fired during construction can
+    // reach broadcastPacket() before later property initializers have run.
+    private val _lastBroadcastReach = MutableStateFlow(-1)
+    val lastBroadcastReach: StateFlow<Int> = _lastBroadcastReach.asStateFlow()
 
     // Radio status wired directly to BLE subsystem
     lateinit var isAdvertising: StateFlow<Boolean>
@@ -326,10 +405,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 _activeConnectionsCount.value = peerManager.getConnectedPeers().size
-                // A fresh GATT link is exactly when queued text should leave;
-                // don't make it wait for the periodic retry tick.
-                if (connected && ::storeAndForwardEngine.isInitialized) {
-                    storeAndForwardEngine.triggerImmediateCheck()
+                if (connected) {
+                    if (::storeAndForwardEngine.isInitialized) {
+                        storeAndForwardEngine.triggerImmediateCheck()
+                    }
+                    // Immediately sync checkpoints and location with the connected peer
+                    syncCheckpointsWithConnectedPeers()
+                    broadcastLocationIfEnabled(force = true)
                 }
             }
         )
@@ -356,9 +438,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             bleManager = bleManager
         )
         messageForwarder.onMessageDeliveredLocally = { message ->
-            // Image chunks are handled by the reassembler; avoid a full message
-            // table read for each of the hundreds of chunks in one photo.
-            if (!message.isImage) {
+            // Only user-visible messages belong in the chat table. Control
+            // packets (PEER_INFO, PEER_LOCATION, ...) must not trigger a full
+            // SQLite read on every gossip round.
+            if (message.type == MessageType.TEXT || message.type == MessageType.SOS) {
                 _messages.value = messageRepository.getAllMessages()
             }
         }
@@ -395,6 +478,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // trek's key, not whatever trek happens to be active now. General chat
         // deliberately uses no key so it stays readable across treks.
         messageForwarder.cryptoProviderForTrek = { trekId -> cryptoForTrek(trekId) }
+
+        // Route all message forwarder traffic (text, SOS, relays, ACKs) through the
+        // priority packet queue so emergency SOS preempts text/images, anti-starvation applies,
+        // and BLE GATT writes are safely paced (35ms) without collisions.
+        messageForwarder.packetDispatcher = { targetAddress, packet, onComplete ->
+            if (targetAddress == null) {
+                broadcastPacket(packet)
+                onComplete(true)
+            } else {
+                val maxRetries = if (packet.header.priority == PacketPriority.HIGH) 3 else 2
+                val enqueued = packetScheduler.enqueue(
+                    packet = packet,
+                    destinationAddress = targetAddress,
+                    maxRetries = maxRetries,
+                    onSent = { onComplete(true) },
+                    onFailed = { onComplete(false) }
+                )
+                if (!enqueued) {
+                    bleManager.sendPacket(targetAddress, packet, onComplete)
+                }
+            }
+        }
 
         routeRecoveryEngine = RouteRecoveryEngine(
             localNodeId = localNodeId,
@@ -434,81 +539,149 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             triggerSosAlarm(alert)
         }
 
-        // Load persisted messages and routes from local Room database
-        _messages.value = messageRepository.getAllMessages()
-        _routes.value = routeRepository.getAllValidRoutes()
-        _transfers.value = imageTransferRepository.getAll()
+        checkpointManager = CheckpointManager(
+            context = application,
+            repository = checkpointRepository,
+            broadcastCreate = { cp -> broadcastCheckpointCreatePacket(cp) },
+            broadcastCheckIn = { ci -> broadcastCheckpointCheckInPacket(ci) }
+        )
+        try {
+            checkpointManager.loadForTrek(userPreferences.getActiveTrekId())
+        } catch (e: Throwable) {
+            android.util.Log.e("MainViewModel", "Failed to load checkpoints on startup: ${e.message}", e)
+        }
+
+        // Load persisted messages, routes, and transfers from local database with resilience
+        try {
+            _messages.value = messageRepository.getAllMessages()
+        } catch (e: Throwable) {
+            android.util.Log.e("MainViewModel", "Failed to restore messages on startup: ${e.message}", e)
+            _messages.value = emptyList()
+        }
+
+        try {
+            _routes.value = routeRepository.getAllValidRoutes()
+        } catch (e: Throwable) {
+            android.util.Log.e("MainViewModel", "Failed to restore routes on startup: ${e.message}", e)
+            _routes.value = emptyList()
+        }
+
+        try {
+            _transfers.value = imageTransferRepository.getAll()
+        } catch (e: Throwable) {
+            android.util.Log.e("MainViewModel", "Failed to restore image transfers on startup: ${e.message}", e)
+            _transfers.value = emptyList()
+        }
 
         // Clean up any legacy self-peer records from database
-        peerRepository.deletePeer(localNodeId)
-        if (localNodeId.length >= 6) {
-            peerRepository.deletePeer(localNodeId.take(6))
+        try {
+            peerRepository.deletePeer(localNodeId)
+            if (localNodeId.length >= 6) {
+                peerRepository.deletePeer(localNodeId.take(6))
+            }
+            _knownPeers.value = peerRepository.getAllPeers().map {
+                it.copy(connectionState = ConnectionState.DISCONNECTED)
+            }
+        } catch (e: Throwable) {
+            android.util.Log.e("MainViewModel", "Failed to restore known peers on startup: ${e.message}", e)
+            _knownPeers.value = emptyList()
         }
 
-        // Restore saved peers/read markers only after the self-peer cleanup.
-        _knownPeers.value = peerRepository.getAllPeers().map {
-            it.copy(connectionState = ConnectionState.DISCONNECTED)
-        }
         // Older databases may have stored a Bluetooth address or a legacy ID
         // as the marker key. Fold those aliases onto the canonical peer ID.
-        val storedReads = conversationReadRepository.getAllReads()
-            .mapKeys { PeerIdentity.normalize(it.key) }
-            .toMutableMap()
-        _knownPeers.value.forEach { peer ->
-            val peerKey = PeerIdentity.normalize(peer.peerId)
-            val aliasRead = listOfNotNull(peer.peerId, peer.bluetoothAddress)
-                .mapNotNull { storedReads[PeerIdentity.normalize(it)] }
-                .maxOrNull()
-            if (aliasRead != null) {
-                storedReads[peerKey] = maxOf(storedReads[peerKey] ?: Long.MIN_VALUE, aliasRead)
+        try {
+            val storedReads = conversationReadRepository.getAllReads()
+                .mapKeys { PeerIdentity.normalize(it.key) }
+                .toMutableMap()
+            _knownPeers.value.forEach { peer ->
+                val peerKey = PeerIdentity.normalize(peer.peerId)
+                val aliasRead = listOfNotNull(peer.peerId, peer.bluetoothAddress)
+                    .mapNotNull { storedReads[PeerIdentity.normalize(it)] }
+                    .maxOrNull()
+                if (aliasRead != null) {
+                    storedReads[peerKey] = maxOf(storedReads[peerKey] ?: Long.MIN_VALUE, aliasRead)
+                }
             }
+            _conversationReads.value = storedReads
+        } catch (e: Throwable) {
+            android.util.Log.e("MainViewModel", "Failed to load conversation reads on startup: ${e.message}", e)
+            _conversationReads.value = emptyMap()
         }
-        _conversationReads.value = storedReads
 
-        restoreTrekState()
-        refreshSosState()
-        restoreSosEscalations()
-        refreshMemberEvents()
+        try {
+            restoreTrekState()
+        } catch (e: Throwable) {
+            android.util.Log.e("MainViewModel", "Failed to restore trek state on startup: ${e.message}", e)
+        }
+
+        try {
+            refreshSosState()
+        } catch (e: Throwable) {
+            android.util.Log.e("MainViewModel", "Failed to refresh SOS state on startup: ${e.message}", e)
+        }
+
+        try {
+            restoreSosEscalations()
+        } catch (e: Throwable) {
+            android.util.Log.e("MainViewModel", "Failed to restore SOS escalations on startup: ${e.message}", e)
+        }
+
+        try {
+            refreshMemberEvents()
+        } catch (e: Throwable) {
+            android.util.Log.e("MainViewModel", "Failed to refresh member events on startup: ${e.message}", e)
+        }
+
         startMemberMonitor()
 
         refreshPermissions()
 
         // Sync topology, route recovery, and persist peers
         peerManager.onPeerDiscovered = { peer ->
-            if (!peerManager.isSelfNode(peer.peerId)) {
-                persistPeer(peer)
-                topologyGraph.addEdge(localNodeId, peer.peerId)
-                _adjacencyList.value = topologyGraph.getSnapshot()
-                val directRoute = Route.direct(localNodeId, peer.peerId)
-                routeRepository.saveRoute(directRoute)
-                _routes.value = routeRepository.getAllValidRoutes()
-                storeAndForwardEngine.triggerImmediateCheck()
-                broadcastTopologyGossip()
-                refreshMemberPresence()
+            try {
+                if (!peerManager.isSelfNode(peer.peerId)) {
+                    persistPeer(peer)
+                    topologyGraph.addEdge(localNodeId, peer.peerId)
+                    _adjacencyList.value = topologyGraph.getSnapshot()
+                    val directRoute = Route.direct(localNodeId, peer.peerId)
+                    routeRepository.saveRoute(directRoute)
+                    _routes.value = routeRepository.getAllValidRoutes()
+                    storeAndForwardEngine.triggerImmediateCheck()
+                    messageForwarder.flushRelayQueue()
+                    broadcastTopologyGossip()
+                    broadcastLocationIfEnabled()
+                    refreshMemberPresence()
+                }
+            } catch (e: Throwable) {
+                android.util.Log.e("MainViewModel", "Error in onPeerDiscovered callback: ${e.message}", e)
             }
         }
 
         peerManager.onPeerLost = { lostPeerId ->
-            peerRepository.updateConnectionState(lostPeerId, ConnectionState.DISCONNECTED)
-            val lostKey = PeerIdentity.normalize(lostPeerId)
-            _knownPeers.value = _knownPeers.value.map { known ->
-                if (PeerIdentity.normalize(known.peerId) == lostKey) {
-                    known.copy(connectionState = ConnectionState.DISCONNECTED)
-                } else {
-                    known
+            try {
+                peerRepository.updateConnectionState(lostPeerId, ConnectionState.DISCONNECTED)
+                val lostKey = PeerIdentity.normalize(lostPeerId)
+                _knownPeers.value = _knownPeers.value.map { known ->
+                    if (PeerIdentity.normalize(known.peerId) == lostKey) {
+                        known.copy(connectionState = ConnectionState.DISCONNECTED)
+                    } else {
+                        known
+                    }
                 }
+                // Beacon/GATT loss of a peer others still gossip about = my link
+                // died, not the node: drop only my edge so relay paths survive.
+                if (peerManager.isGossipFresh(lostPeerId)) {
+                    routeRecoveryEngine.onDirectLinkLost(lostPeerId)
+                } else {
+                    routeRecoveryEngine.onNodeLost(lostPeerId)
+                }
+                _adjacencyList.value = topologyGraph.getSnapshot()
+                _routes.value = routeRepository.getAllValidRoutes()
+                broadcastTopologyGossip()
+                refreshMemberPresence()
+            } catch (e: Throwable) {
+                android.util.Log.e("MainViewModel", "Error in onPeerLost callback: ${e.message}", e)
             }
-            // Beacon/GATT loss of a peer others still gossip about = my link
-            // died, not the node: drop only my edge so relay paths survive.
-            if (peerManager.isGossipFresh(lostPeerId)) {
-                routeRecoveryEngine.onDirectLinkLost(lostPeerId)
-            } else {
-                routeRecoveryEngine.onNodeLost(lostPeerId)
-            }
-            _adjacencyList.value = topologyGraph.getSnapshot()
-            _routes.value = routeRepository.getAllValidRoutes()
-            broadcastTopologyGossip()
-            refreshMemberPresence()
         }
 
         // Start priority packet scheduler worker loop. The send action must
@@ -533,6 +706,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Auto-start mesh beacon if permissions are granted
         if (_permissionsGranted.value && bleManager.isBluetoothEnabled.value) {
             startMeshRadio()
+        }
+
+        // Resume location sharing only if the user previously opted in and the
+        // permission is still granted. Denying the optional permission must
+        // never block the rest of the app. Dispatch to the main looper instead
+        // of calling directly: LocationTracker.start() can emit a cached fix
+        // synchronously, and that callback must not run until construction ends.
+        viewModelScope.launch(Dispatchers.Main) {
+            restoreLocationSharing()
         }
 
         // Pre-warm JCE crypto providers and entropy in background to avoid cold-start
@@ -563,7 +745,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         gossipJob = viewModelScope.launch {
             while (isActive) {
                 delay(TOPOLOGY_GOSSIP_INTERVAL_MS)
-                broadcastTopologyGossip()
+                try {
+                    broadcastTopologyGossip()
+                    broadcastLocationIfEnabled()
+                } catch (e: Exception) {
+                    android.util.Log.e("MainViewModel", "Error in periodic topology gossip: ${e.message}", e)
+                }
             }
         }
     }
@@ -575,8 +762,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun broadcastTopologyGossip() {
         val trekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
+        // Only advertise direct, active neighbors heard via beacons/GATT.
+        // Advertising far peers learned via gossip would create phantom 1-hop links
+        // with null MAC addresses that mask valid multi-hop relay paths.
         val neighbors = peerManager.getAllPeers()
-            .filter { !peerManager.isSelfNode(it.peerId) && it.trekId == trekId }
+            .filter {
+                !peerManager.isSelfNode(it.peerId) &&
+                it.trekId == trekId &&
+                it.bluetoothAddress != null &&
+                it.isAlive
+            }
             .map { it.peerId.trim() }
             .filter { it.isNotBlank() }
             .distinct()
@@ -620,7 +815,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val known = gossip.neighbors.filter { !peerManager.isSelfNode(it) }
         if (known.isEmpty()) return
-        topologyGraph.mergeExternalAdjacency(senderId, known)
+        topologyGraph.updateExternalAdjacency(senderId, known, localNodeId)
         _adjacencyList.value = topologyGraph.getSnapshot()
         var added = false
         for (id in known) {
@@ -629,15 +824,343 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 added = true
             }
         }
-        if (added) {
-            storeAndForwardEngine.processPendingRetries()
-            android.util.Log.d("MainViewModel", "[GOSSIP] Learned ${known.size} edge(s) via $senderId")
+        // Immediately evaluate pending traffic over updated or recovered topology paths
+        storeAndForwardEngine.triggerImmediateCheck()
+        messageForwarder.flushRelayQueue()
+        android.util.Log.d("MainViewModel", "[GOSSIP] Learned ${known.size} edge(s) via $senderId (added=$added)")
+    }
+
+    fun hasLocationPermission(): Boolean =
+        LocationTracker.hasPermission(getApplication<Application>())
+
+    fun hasFineLocationPermission(): Boolean =
+        LocationTracker.hasFinePermission(getApplication<Application>())
+
+    fun isDeviceLocationEnabled(): Boolean =
+        LocationTracker.isLocationEnabled(getApplication<Application>())
+
+    private fun restoreLocationSharing() {
+        if (!userPreferences.isLocationSharingEnabled()) return
+        if (!hasLocationPermission()) {
+            userPreferences.setLocationSharingEnabled(false)
+            _locationStatus.value = "Location permission is off."
+            return
+        }
+        if (userPreferences.getActiveTrekId() == null) {
+            _locationStatus.value = "Location sharing will start when you join a trek."
+            return
+        }
+        startLocationTracking()
+    }
+
+    fun setLocationSharingEnabled(enabled: Boolean) {
+        if (!enabled) {
+            val wasEnabled = userPreferences.isLocationSharingEnabled()
+            userPreferences.setLocationSharingEnabled(false)
+            if (wasEnabled) {
+                stopLocationTracking(sendClear = true)
+            } else {
+                locationTracker.stop()
+                _myLocation.value = null
+                _locationStatus.value = null
+            }
+            return
+        }
+
+        if (!hasLocationPermission()) {
+            userPreferences.setLocationSharingEnabled(false)
+            _locationStatus.value = "Location permission is off."
+            return
+        }
+
+        // Keep the preference on even before a trek exists. No location is
+        // collected or broadcast until the user joins an active trek.
+        userPreferences.setLocationSharingEnabled(true)
+        if (userPreferences.getActiveTrekId() == null) {
+            locationTracker.stop()
+            _myLocation.value = null
+            _locationStatus.value = "Location sharing will start when you join a trek."
+            return
+        }
+        startLocationTracking()
+    }
+
+    fun onLocationPermissionDenied() {
+        userPreferences.setLocationSharingEnabled(false)
+        locationTracker.stop()
+        _myLocation.value = null
+        _locationStatus.value = "Location permission is off."
+    }
+
+    /**
+     * Called after the user returns from the system location/GPS screen.
+     * Re-evaluates providers so enabling GPS mid-session starts fixes without
+     * requiring the user to toggle sharing off and on.
+     */
+    fun retryLocationTracking() {
+        if (!userPreferences.isLocationSharingEnabled()) return
+        if (!hasLocationPermission()) {
+            userPreferences.setLocationSharingEnabled(false)
+            locationTracker.stop()
+            _myLocation.value = null
+            _locationStatus.value = "Location permission is off."
+            return
+        }
+        if (userPreferences.getActiveTrekId() == null) {
+            locationTracker.stop()
+            _myLocation.value = null
+            _locationStatus.value = "Location sharing will start when you join a trek."
+            return
+        }
+        _locationStatus.value = "Waiting for a GPS fix…"
+        locationTracker.restart()
+    }
+
+    private fun startLocationTracking() {
+        if (!userPreferences.isLocationSharingEnabled()) return
+        if (userPreferences.getActiveTrekId() == null) {
+            _locationStatus.value = "Location sharing will start when you join a trek."
+            return
+        }
+        _locationStatus.value = "Waiting for a GPS fix…"
+        locationTracker.start()
+    }
+
+    private fun stopLocationTracking(sendClear: Boolean) {
+        if (sendClear) sendLocationClearPacket()
+        locationTracker.stop()
+        _myLocation.value = null
+        peerManager.clearPeerLocations()
+        lastBroadcastLocation = null
+        lastLocationBroadcastAt = 0L
+        _locationStatus.value = null
+    }
+
+    /**
+     * Starts native GPS fixes for the offline map view if location permission is granted.
+     */
+    fun startMapLocationTracking() {
+        if (hasLocationPermission()) {
+            userPreferences.setLocationSharingEnabled(true)
+            locationTracker.start()
+            if (::checkpointManager.isInitialized) {
+                broadcastCheckpointSyncRequest()
+            }
         }
     }
 
-    // Last broadcast fan-out size, observed by the SOS screen ("pulse reached N").
-    private val _lastBroadcastReach = MutableStateFlow(-1)
-    val lastBroadcastReach: StateFlow<Int> = _lastBroadcastReach.asStateFlow()
+    /**
+     * Broadcast the current fix at most every 10 seconds, or immediately after
+     * a meaningful move (5 m). If no peer is reachable the throttle is left
+     * open so the next discovery sends the fix straight away.
+     */
+    private fun broadcastLocationIfEnabled(force: Boolean = false) {
+        val trekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
+        val now = System.currentTimeMillis()
+        val location = _myLocation.value?.takeIf { it.isFresh(now) } ?: return
+        val moved = lastBroadcastLocation?.let {
+            GeoDistance.haversineMeters(it, location) >= LOCATION_MIN_MOVE_METERS
+        } ?: true
+        if (!force && !moved && now - lastLocationBroadcastAt < LOCATION_BROADCAST_INTERVAL_MS) {
+            return
+        }
+
+        sendLocationPacket(trekId, location)
+        lastLocationBroadcastAt = now
+        lastBroadcastLocation = location
+    }
+
+    private fun sendLocationClearPacket() {
+        val trekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
+        sendLocationPacket(
+            trekId,
+            SharedLocation(
+                latitude = 0.0,
+                longitude = 0.0,
+                accuracyMeters = 0f,
+                timestamp = System.currentTimeMillis(),
+                sharing = false
+            )
+        )
+    }
+
+    private fun sendLocationPacket(trekId: String, location: SharedLocation) {
+        val plaintext = LocationProtocol.encode(location)
+        val crypto = cryptoForTrek(trekId)
+        val payload = if (crypto.isEncryptionEnabled) crypto.encrypt(plaintext) else plaintext
+        val packet = MeshPacket.create(
+            type = MessageType.PEER_LOCATION,
+            messageId = UUID.randomUUID(),
+            sourceId = localNodeId,
+            destinationId = Message.BROADCAST_DESTINATION,
+            trekId = trekId,
+            ttl = LOCATION_TTL,
+            priority = PacketPriority.MEDIUM,
+            payload = payload
+        )
+        broadcastPacket(packet)
+    }
+
+    private fun handleIncomingPeerLocation(packet: MeshPacket) {
+        val packetTrekId = packet.header.trekId.trim()
+        val activeTrekId = userPreferences.getActiveTrekId()?.trim() ?: "DEFAULT_TREK"
+        val matches = packetTrekId.equals(activeTrekId, ignoreCase = true) ||
+            Message.isGeneralTrek(packetTrekId) ||
+            packetTrekId == "DEFAULT_TREK" ||
+            activeTrekId == "DEFAULT_TREK"
+        if (!matches) return
+
+        val senderId = packet.header.sourceId.trim()
+        if (senderId.isBlank() || peerManager.isSelfNode(senderId)) return
+
+        val raw = cryptoForTrek(packetTrekId).decrypt(packet.payload) ?: return
+        val location = LocationProtocol.decode(raw) ?: return
+        if (peerManager.getPeer(senderId) == null) {
+            peerManager.noteGossipedPeer(senderId, null, packetTrekId)
+        }
+        peerManager.updatePeerLocation(senderId, location.takeIf { it.sharing })
+        android.util.Log.d(
+            "MainViewModel",
+            "[LOC] ${if (location.sharing) "Updated" else "Cleared"} location for $senderId"
+        )
+    }
+
+    /**
+     * Broadcasts all existing checkpoints and check-ins for the active trek to all mesh peers.
+     */
+    fun syncCheckpointsWithConnectedPeers() {
+        if (!::checkpointManager.isInitialized) return
+        val effectiveTrekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
+        val checkpoints = checkpointManager.getAllCheckpoints()
+        val checkIns = checkpointManager.getAllCheckIns()
+        if (checkpoints.isEmpty()) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            checkpoints.forEach { cp ->
+                val targetCp = if (cp.trekId == "DEFAULT_TREK" && effectiveTrekId != "DEFAULT_TREK") {
+                    cp.copy(trekId = effectiveTrekId)
+                } else cp
+                broadcastCheckpointCreatePacket(targetCp)
+            }
+            checkIns.forEach { ci ->
+                val targetCi = if (ci.trekId == "DEFAULT_TREK" && effectiveTrekId != "DEFAULT_TREK") {
+                    ci.copy(trekId = effectiveTrekId)
+                } else ci
+                broadcastCheckpointCheckInPacket(targetCi)
+            }
+        }
+    }
+
+    /**
+     * Broadcasts a request asking peers to send any checkpoints they hold for the current trek.
+     */
+    fun broadcastCheckpointSyncRequest() {
+        val trekId = userPreferences.getActiveTrekId() ?: "DEFAULT_TREK"
+        val crypto = cryptoForTrek(trekId)
+        val plaintext = localNodeId.toByteArray(Charsets.UTF_8)
+        val payload = if (crypto.isEncryptionEnabled) crypto.encrypt(plaintext) else plaintext
+        val packet = MeshPacket.create(
+            type = MessageType.CHECKPOINT_SYNC_REQUEST,
+            messageId = UUID.randomUUID(),
+            sourceId = localNodeId,
+            destinationId = Message.BROADCAST_DESTINATION,
+            trekId = trekId,
+            ttl = Message.DEFAULT_TTL,
+            priority = PacketPriority.HIGH,
+            payload = payload
+        )
+        broadcastPacket(packet)
+    }
+
+    private fun handleIncomingCheckpointSyncRequest(packet: MeshPacket) {
+        val packetTrekId = packet.header.trekId.trim()
+        val activeTrekId = userPreferences.getActiveTrekId()?.trim() ?: "DEFAULT_TREK"
+        val matches = packetTrekId.equals(activeTrekId, ignoreCase = true) ||
+            Message.isGeneralTrek(packetTrekId) ||
+            packetTrekId == "DEFAULT_TREK" ||
+            activeTrekId == "DEFAULT_TREK"
+        if (!matches) return
+
+        syncCheckpointsWithConnectedPeers()
+    }
+
+    fun broadcastCheckpointCreatePacket(checkpoint: TrekCheckpoint) {
+        val trekId = checkpoint.trekId
+        val plaintext = CheckpointProtocol.encodeCheckpoint(checkpoint)
+        val crypto = cryptoForTrek(trekId)
+        val payload = if (crypto.isEncryptionEnabled) crypto.encrypt(plaintext) else plaintext
+        val packet = MeshPacket.create(
+            type = MessageType.CHECKPOINT_CREATE,
+            messageId = UUID.randomUUID(),
+            sourceId = localNodeId,
+            destinationId = Message.BROADCAST_DESTINATION,
+            trekId = trekId,
+            ttl = Message.DEFAULT_TTL,
+            priority = PacketPriority.HIGH,
+            payload = payload
+        )
+        broadcastPacket(packet)
+    }
+
+    fun broadcastCheckpointCheckInPacket(checkIn: CheckpointCheckIn) {
+        val trekId = checkIn.trekId
+        val plaintext = CheckpointProtocol.encodeCheckIn(checkIn)
+        val crypto = cryptoForTrek(trekId)
+        val payload = if (crypto.isEncryptionEnabled) crypto.encrypt(plaintext) else plaintext
+        val packet = MeshPacket.create(
+            type = MessageType.CHECKPOINT_CHECKIN,
+            messageId = UUID.randomUUID(),
+            sourceId = localNodeId,
+            destinationId = Message.BROADCAST_DESTINATION,
+            trekId = trekId,
+            ttl = Message.DEFAULT_TTL,
+            priority = PacketPriority.HIGH,
+            payload = payload
+        )
+        broadcastPacket(packet)
+    }
+
+    private fun handleIncomingCheckpointCreate(packet: MeshPacket) {
+        val packetTrekId = packet.header.trekId.trim()
+        val activeTrekId = userPreferences.getActiveTrekId()?.trim() ?: "DEFAULT_TREK"
+        val matches = packetTrekId.equals(activeTrekId, ignoreCase = true) ||
+            Message.isGeneralTrek(packetTrekId) ||
+            packetTrekId == "DEFAULT_TREK" ||
+            activeTrekId == "DEFAULT_TREK"
+        if (!matches) return
+
+        val raw = cryptoForTrek(packetTrekId).decrypt(packet.payload) ?: packet.payload
+        val checkpoint = CheckpointProtocol.decodeCheckpoint(raw) ?: return
+        if (::checkpointManager.isInitialized) {
+            val normalizedCp = if (activeTrekId != "DEFAULT_TREK" && checkpoint.trekId == "DEFAULT_TREK") {
+                checkpoint.copy(trekId = activeTrekId)
+            } else {
+                checkpoint
+            }
+            checkpointManager.handleIncomingCheckpoint(normalizedCp)
+        }
+    }
+
+    private fun handleIncomingCheckpointCheckIn(packet: MeshPacket) {
+        val packetTrekId = packet.header.trekId.trim()
+        val activeTrekId = userPreferences.getActiveTrekId()?.trim() ?: "DEFAULT_TREK"
+        val matches = packetTrekId.equals(activeTrekId, ignoreCase = true) ||
+            Message.isGeneralTrek(packetTrekId) ||
+            packetTrekId == "DEFAULT_TREK" ||
+            activeTrekId == "DEFAULT_TREK"
+        if (!matches) return
+
+        val raw = cryptoForTrek(packetTrekId).decrypt(packet.payload) ?: packet.payload
+        val checkIn = CheckpointProtocol.decodeCheckIn(raw) ?: return
+        if (::checkpointManager.isInitialized) {
+            val normalizedCi = if (activeTrekId != "DEFAULT_TREK" && checkIn.trekId == "DEFAULT_TREK") {
+                checkIn.copy(trekId = activeTrekId)
+            } else {
+                checkIn
+            }
+            checkpointManager.handleIncomingCheckIn(normalizedCi)
+        }
+    }
 
     /**
      * Bridges the callback-based GATT write into a suspending result so the
@@ -649,7 +1172,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return withTimeoutOrNull(40_000L) {
             suspendCancellableCoroutine { continuation ->
                 try {
-                    bleManager.sendPacketConfirmed(targetAddress, packet) { success ->
+                    bleManager.sendPacket(targetAddress, packet) { success ->
                         if (continuation.isActive) continuation.resume(success)
                     }
                 } catch (e: Exception) {
@@ -799,6 +1322,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _archivedTreks.value = trekRepository.getArchivedTreks()
         val activeId = userPreferences.getActiveTrekId()
         _activeTrek.value = activeId?.let { trekRepository.getTrek(it) }
+        if (::checkpointManager.isInitialized) {
+            checkpointManager.loadForTrek(activeId)
+        }
     }
 
     /**
@@ -838,11 +1364,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Reset radio-visible graph state when the active trek changes. */
     private fun activateTrekLocally(trek: Trek, key: String?) {
+        // Tell the old trek to forget our position before moving the scope.
+        if (userPreferences.isLocationSharingEnabled() &&
+            userPreferences.getActiveTrekId() != trek.trekId
+        ) {
+            sendLocationClearPacket()
+        }
         userPreferences.setActiveTrek(trek.trekId, trek.trekName)
         userPreferences.setTrekPasskey(key, trek.trekId)
         trekCryptoCache.remove(normalizeTrekScope(trek.trekId))
         cryptoManager = cryptoForTrek(trek.trekId)
         peerManager.clear()
+        lastBroadcastLocation = null
+        lastLocationBroadcastAt = 0L
         topologyGraph.clear()
         _routes.value = emptyList()
         _adjacencyList.value = emptyMap()
@@ -855,6 +1389,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshMemberEvents()
         updateMeshBeacon()
         broadcastTopologyGossip()
+        if (hasLocationPermission()) {
+            userPreferences.setLocationSharingEnabled(true)
+            startLocationTracking()
+        }
+        if (::checkpointManager.isInitialized) {
+            checkpointRepository.migrateCheckpointsToTrek("DEFAULT_TREK", trek.trekId)
+            checkpointManager.loadForTrek(trek.trekId)
+            syncCheckpointsWithConnectedPeers()
+            broadcastCheckpointSyncRequest()
+        }
+        broadcastLocationIfEnabled(force = true)
     }
 
     fun createTrek(
@@ -916,6 +1461,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun leaveTrek() {
+        if (userPreferences.isLocationSharingEnabled()) {
+            setLocationSharingEnabled(false)
+        }
         val activeId = userPreferences.getActiveTrekId()
         if (activeId != null) {
             trekRepository.markLeft(activeId)
@@ -967,8 +1515,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         memberMonitorJob = viewModelScope.launch {
             while (isActive) {
                 delay(5_000L)
-                if (userPreferences.getActiveTrekId() != null) {
-                    refreshMemberPresence()
+                try {
+                    if (userPreferences.getActiveTrekId() != null) {
+                        refreshMemberPresence()
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.e("MainViewModel", "Error in member monitor: ${e.message}", e)
                 }
             }
         }
@@ -2392,6 +2944,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 MessageType.SOS_CONTROL -> handleIncomingSosControl(packet)
                 MessageType.MEMBER_EVENT -> handleIncomingMemberEvent(packet)
                 MessageType.EMERGENCY_BROADCAST -> handleIncomingEmergency(packet)
+                MessageType.PEER_LOCATION -> handleIncomingPeerLocation(packet)
+                MessageType.CHECKPOINT_CREATE -> handleIncomingCheckpointCreate(packet)
+                MessageType.CHECKPOINT_CHECKIN -> handleIncomingCheckpointCheckIn(packet)
+                MessageType.CHECKPOINT_SYNC_REQUEST -> handleIncomingCheckpointSyncRequest(packet)
 
                 MessageType.PEER_INFO -> {
                     // v2 gossip round: absorb reported edges + note far peers.
@@ -2592,6 +3148,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         const val TOPOLOGY_GOSSIP_INTERVAL_MS = 30_000L
         const val TOPOLOGY_GOSSIP_TTL = 4
+        const val LOCATION_BROADCAST_INTERVAL_MS = 10_000L
+        const val LOCATION_MIN_MOVE_METERS = 5.0
+        const val LOCATION_TTL = 4
         const val SOS_ALARM_TIMEOUT_MS = 90_000L
         const val SOS_ACTION_VIEW = "sos_view"
         const val SOS_ACTION_MUTE = "sos_mute"
@@ -2949,6 +3508,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         gossipJob = null
         stopSosAlarm()
         batteryOptimizer.unregister()
+        locationTracker.stop()
         packetScheduler.stop()
         sosManager.clear()
         storeAndForwardEngine.stop()

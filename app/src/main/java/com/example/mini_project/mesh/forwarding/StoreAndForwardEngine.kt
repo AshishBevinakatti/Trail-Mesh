@@ -85,6 +85,9 @@ class StoreAndForwardEngine(
     }
 
     private fun processPendingRetriesLocked() {
+        val now = clock()
+        messageForwarder.flushRelayQueue(now)
+
         val pendingMessages = messageRepository.getPendingRetryMessages(maxRetries = Message.MAX_RETRIES)
         if (pendingMessages.isEmpty()) {
             lastAttemptAt.clear()
@@ -92,7 +95,6 @@ class StoreAndForwardEngine(
         }
 
         Log.d(TAG, "[STORE_FWD] Evaluating ${pendingMessages.size} queued/retrying messages")
-        val now = clock()
         val pendingIds = pendingMessages.mapTo(HashSet()) { it.messageId }
         lastAttemptAt.keys.retainAll(pendingIds)
 

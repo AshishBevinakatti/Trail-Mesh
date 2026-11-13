@@ -3,9 +3,13 @@ package com.example.mini_project.data.database
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
+import android.database.DatabaseErrorHandler
+import android.database.DefaultDatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.util.Log
 import com.example.mini_project.data.database.dao.AcknowledgementDao
+import com.example.mini_project.data.database.dao.CheckpointDao
 import com.example.mini_project.data.database.dao.ConversationReadDao
 import com.example.mini_project.data.database.dao.ImageTransferDao
 import com.example.mini_project.data.database.dao.MemberEventDao
@@ -15,6 +19,8 @@ import com.example.mini_project.data.database.dao.RouteDao
 import com.example.mini_project.data.database.dao.SosIncidentDao
 import com.example.mini_project.data.database.dao.TrekDao
 import com.example.mini_project.data.database.entity.AcknowledgementEntity
+import com.example.mini_project.data.database.entity.CheckpointCheckInEntity
+import com.example.mini_project.data.database.entity.CheckpointEntity
 import com.example.mini_project.data.database.entity.ImageChunkEntity
 import com.example.mini_project.data.database.entity.ImageTransferEntity
 import com.example.mini_project.data.database.entity.MemberEventEntity
@@ -24,28 +30,97 @@ import com.example.mini_project.data.database.entity.RouteEntity
 import com.example.mini_project.data.database.entity.SosAckEntity
 import com.example.mini_project.data.database.entity.SosIncidentEntity
 import com.example.mini_project.data.database.entity.TrekEntity
+import com.example.mini_project.domain.model.Message
+import java.io.File
 import java.util.Locale
 
 class TrailMeshDatabase private constructor(context: Context) :
-    SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
+    SQLiteOpenHelper(
+        context,
+        DATABASE_NAME,
+        null,
+        DATABASE_VERSION,
+        DatabaseErrorHandler { dbObj ->
+            Log.e(TAG, "Database corruption detected on ${dbObj?.path}")
+            try {
+                DefaultDatabaseErrorHandler().onCorruption(dbObj)
+            } catch (e: Exception) {
+                Log.e(TAG, "Error in default corruption handler: ${e.message}", e)
+            }
+        }
+    ) {
 
     companion object {
         const val DATABASE_NAME = "trailmesh.db"
-        const val DATABASE_VERSION = 3
+        const val DATABASE_VERSION = 4
+        private const val TAG = "TrailMeshDatabase"
 
         @Volatile
         private var INSTANCE: TrailMeshDatabase? = null
 
         fun getInstance(context: Context): TrailMeshDatabase {
             return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: TrailMeshDatabase(context.applicationContext).also { INSTANCE = it }
+                INSTANCE ?: createInstance(context.applicationContext).also { INSTANCE = it }
+            }
+        }
+
+        private fun createInstance(appContext: Context): TrailMeshDatabase {
+            return try {
+                val db = TrailMeshDatabase(appContext)
+                // Proactively test writability to detect corruption/open errors early
+                db.writableDatabase
+                db
+            } catch (e: Throwable) {
+                Log.e(TAG, "Database initialization failed or corrupted, recovering clean database: ${e.message}", e)
+                recoverCleanDatabase(appContext)
+            }
+        }
+
+        fun recoverCleanDatabase(appContext: Context): TrailMeshDatabase {
+            synchronized(this) {
+                try {
+                    INSTANCE?.close()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Error closing corrupted database: ${e.message}")
+                }
+                INSTANCE = null
+
+                try {
+                    appContext.deleteDatabase(DATABASE_NAME)
+                    val dbFile = appContext.getDatabasePath(DATABASE_NAME)
+                    if (dbFile != null) {
+                        File("${dbFile.path}-wal").delete()
+                        File("${dbFile.path}-shm").delete()
+                        File("${dbFile.path}-journal").delete()
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error deleting corrupted database files: ${e.message}")
+                }
+
+                val fresh = TrailMeshDatabase(appContext)
+                try {
+                    fresh.writableDatabase
+                } catch (e: Throwable) {
+                    Log.e(TAG, "Failed to initialize clean database: ${e.message}", e)
+                }
+                INSTANCE = fresh
+                return fresh
             }
         }
     }
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
-        db.setForeignKeyConstraintsEnabled(true)
+        try {
+            db.enableWriteAheadLogging()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to enable WAL: ${e.message}")
+        }
+        try {
+            db.setForeignKeyConstraintsEnabled(true)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to enable foreign keys: ${e.message}")
+        }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -187,6 +262,7 @@ class TrailMeshDatabase private constructor(context: Context) :
         createConversationReadsTable(db)
         createSosTables(db)
         createMemberEventTables(db)
+        createCheckpointTables(db)
     }
 
     /**
@@ -242,6 +318,31 @@ class TrailMeshDatabase private constructor(context: Context) :
             createSosTables(db)
             createMemberEventTables(db)
             migrateReadMarkersToTrekScope(db)
+        }
+        if (oldVersion < 4) {
+            createCheckpointTables(db)
+        }
+    }
+
+    override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        Log.w(TAG, "Database downgrade from $oldVersion to $newVersion. Recreating tables safely.")
+        dropAllTables(db)
+        onCreate(db)
+    }
+
+    private fun dropAllTables(db: SQLiteDatabase) {
+        val tables = listOf(
+            "checkpoint_checkins", "checkpoints", "member_events",
+            "sos_acknowledgements", "sos_incidents", "conversation_reads",
+            "acknowledgements", "image_chunks", "image_transfers",
+            "routes", "messages", "peers", "treks"
+        )
+        tables.forEach { table ->
+            try {
+                db.execSQL("DROP TABLE IF EXISTS $table;")
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to drop table $table: ${e.message}")
+            }
         }
     }
 
@@ -366,6 +467,93 @@ class TrailMeshDatabase private constructor(context: Context) :
         )
     }
 
+    private fun createCheckpointTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS checkpoints (
+                checkpointId TEXT PRIMARY KEY,
+                trekId TEXT NOT NULL,
+                sequenceNumber INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                latitude REAL NOT NULL,
+                longitude REAL NOT NULL,
+                altitude REAL NOT NULL,
+                radiusMeters REAL NOT NULL DEFAULT 20.0,
+                creatorId TEXT NOT NULL,
+                creatorName TEXT NOT NULL,
+                createdAt INTEGER NOT NULL
+            );
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_checkpoint_trek ON checkpoints(trekId);")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_checkpoint_seq ON checkpoints(sequenceNumber);")
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS checkpoint_checkins (
+                checkpointId TEXT NOT NULL,
+                trekId TEXT NOT NULL,
+                hikerId TEXT NOT NULL,
+                hikerName TEXT NOT NULL,
+                checkedInAt INTEGER NOT NULL,
+                PRIMARY KEY(checkpointId, hikerId)
+            );
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_checkin_cp ON checkpoint_checkins(checkpointId);")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_checkin_trek ON checkpoint_checkins(trekId);")
+    }
+
+    private fun Cursor.getStringSafe(column: String, default: String = ""): String {
+        val idx = getColumnIndex(column)
+        return if (idx >= 0 && !isNull(idx)) getString(idx) ?: default else default
+    }
+
+    private fun Cursor.getStringOrNullSafe(column: String): String? {
+        val idx = getColumnIndex(column)
+        return if (idx >= 0 && !isNull(idx)) getString(idx) else null
+    }
+
+    private fun Cursor.getLongSafe(column: String, default: Long = 0L): Long {
+        val idx = getColumnIndex(column)
+        return if (idx >= 0 && !isNull(idx)) getLong(idx) else default
+    }
+
+    private fun Cursor.getLongOrNullSafe(column: String): Long? {
+        val idx = getColumnIndex(column)
+        return if (idx >= 0 && !isNull(idx)) getLong(idx) else null
+    }
+
+    private fun Cursor.getIntSafe(column: String, default: Int = 0): Int {
+        val idx = getColumnIndex(column)
+        return if (idx >= 0 && !isNull(idx)) getInt(idx) else default
+    }
+
+    private fun Cursor.getIntOrNullSafe(column: String): Int? {
+        val idx = getColumnIndex(column)
+        return if (idx >= 0 && !isNull(idx)) getInt(idx) else null
+    }
+
+    private fun Cursor.getDoubleSafe(column: String, default: Double = 0.0): Double {
+        val idx = getColumnIndex(column)
+        return if (idx >= 0 && !isNull(idx)) getDouble(idx) else default
+    }
+
+    private fun Cursor.getDoubleOrNullSafe(column: String): Double? {
+        val idx = getColumnIndex(column)
+        return if (idx >= 0 && !isNull(idx)) getDouble(idx) else null
+    }
+
+    private fun Cursor.getFloatOrNullSafe(column: String): Float? {
+        val idx = getColumnIndex(column)
+        return if (idx >= 0 && !isNull(idx)) getFloat(idx) else null
+    }
+
+    private fun Cursor.getBlobSafe(column: String): ByteArray {
+        val idx = getColumnIndex(column)
+        return if (idx >= 0 && !isNull(idx)) getBlob(idx) ?: ByteArray(0) else ByteArray(0)
+    }
+
     fun <T> withTransaction(block: (SQLiteDatabase) -> T): T {
         val db = writableDatabase
         db.beginTransaction()
@@ -374,7 +562,11 @@ class TrailMeshDatabase private constructor(context: Context) :
             db.setTransactionSuccessful()
             result
         } finally {
-            db.endTransaction()
+            try {
+                db.endTransaction()
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to end database transaction: ${e.message}", e)
+            }
         }
     }
 
@@ -396,32 +588,53 @@ class TrailMeshDatabase private constructor(context: Context) :
         }
 
         override fun getTrekById(trekId: String): TrekEntity? {
-            val cursor = readableDatabase.query("treks", null, "trekId = ?", arrayOf(trekId), null, null, null)
-            return cursor.use { if (it.moveToFirst()) cursorToTrek(it) else null }
+            return try {
+                val cursor = readableDatabase.query("treks", null, "trekId = ?", arrayOf(trekId), null, null, null)
+                cursor.use { if (it.moveToFirst()) cursorToTrek(it) else null }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get trek $trekId: ${e.message}", e)
+                null
+            }
         }
 
         override fun getAllTreks(): List<TrekEntity> {
             val list = mutableListOf<TrekEntity>()
-            val cursor = readableDatabase.query("treks", null, null, null, null, null, "createdAt DESC")
-            cursor.use { while (it.moveToNext()) list.add(cursorToTrek(it)) }
+            try {
+                val cursor = readableDatabase.query("treks", null, null, null, null, null, "createdAt DESC")
+                cursor.use {
+                    while (it.moveToNext()) {
+                        try {
+                            list.add(cursorToTrek(it))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Skipping corrupted trek row: ${e.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to query all treks: ${e.message}", e)
+            }
             return list
         }
 
         override fun deleteTrek(trekId: String) {
-            writableDatabase.delete("treks", "trekId = ?", arrayOf(trekId))
+            try {
+                writableDatabase.delete("treks", "trekId = ?", arrayOf(trekId))
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to delete trek $trekId: ${e.message}", e)
+            }
         }
 
         private fun cursorToTrek(c: Cursor) = TrekEntity(
-            trekId = c.getString(c.getColumnIndexOrThrow("trekId")),
-            trekName = c.getString(c.getColumnIndexOrThrow("trekName")),
-            creatorId = c.getString(c.getColumnIndexOrThrow("creatorId")),
-            createdAt = c.getLong(c.getColumnIndexOrThrow("createdAt")),
-            status = c.getString(c.getColumnIndexOrThrow("status")),
-            passkey = if (c.isNull(c.getColumnIndexOrThrow("passkey"))) null else c.getString(c.getColumnIndexOrThrow("passkey")),
-            description = c.getString(c.getColumnIndexOrThrow("description")),
-            privacyMode = c.getString(c.getColumnIndexOrThrow("privacyMode")),
-            ownerId = c.getString(c.getColumnIndexOrThrow("ownerId")),
-            archived = c.getInt(c.getColumnIndexOrThrow("archived")) == 1
+            trekId = c.getStringSafe("trekId"),
+            trekName = c.getStringSafe("trekName", "Unnamed Trek"),
+            creatorId = c.getStringSafe("creatorId"),
+            createdAt = c.getLongSafe("createdAt", System.currentTimeMillis()),
+            status = c.getStringSafe("status", "ACTIVE"),
+            passkey = c.getStringOrNullSafe("passkey"),
+            description = c.getStringSafe("description"),
+            privacyMode = c.getStringSafe("privacyMode", "INVITE_ONLY"),
+            ownerId = c.getStringSafe("ownerId"),
+            archived = c.getIntSafe("archived", 0) == 1
         )
     }
 
@@ -441,54 +654,99 @@ class TrailMeshDatabase private constructor(context: Context) :
         }
 
         override fun getPeerById(peerId: String): PeerEntity? {
-            val cursor = readableDatabase.query("peers", null, "peerId = ?", arrayOf(peerId), null, null, null)
-            return cursor.use { if (it.moveToFirst()) cursorToPeer(it) else null }
+            return try {
+                val cursor = readableDatabase.query("peers", null, "peerId = ?", arrayOf(peerId), null, null, null)
+                cursor.use { if (it.moveToFirst()) cursorToPeer(it) else null }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get peer $peerId: ${e.message}", e)
+                null
+            }
         }
 
         override fun getAllPeers(): List<PeerEntity> {
             val list = mutableListOf<PeerEntity>()
-            val cursor = readableDatabase.query("peers", null, null, null, null, null, "lastSeen DESC")
-            cursor.use { while (it.moveToNext()) list.add(cursorToPeer(it)) }
+            try {
+                val cursor = readableDatabase.query("peers", null, null, null, null, null, "lastSeen DESC")
+                cursor.use {
+                    while (it.moveToNext()) {
+                        try {
+                            list.add(cursorToPeer(it))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Skipping corrupted peer row: ${e.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to query all peers: ${e.message}", e)
+            }
             return list
         }
 
         override fun getPeersByTrek(trekId: String): List<PeerEntity> {
             val list = mutableListOf<PeerEntity>()
-            val cursor = readableDatabase.query("peers", null, "trekId = ?", arrayOf(trekId), null, null, "lastSeen DESC")
-            cursor.use { while (it.moveToNext()) list.add(cursorToPeer(it)) }
+            try {
+                val cursor = readableDatabase.query("peers", null, "trekId = ?", arrayOf(trekId), null, null, "lastSeen DESC")
+                cursor.use {
+                    while (it.moveToNext()) {
+                        try {
+                            list.add(cursorToPeer(it))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Skipping corrupted peer row for trek: ${e.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to query peers for trek $trekId: ${e.message}", e)
+            }
             return list
         }
 
         override fun updateConnectionState(peerId: String, state: String) {
-            val values = ContentValues().apply { put("connectionState", state) }
-            writableDatabase.update("peers", values, "peerId = ?", arrayOf(peerId))
+            try {
+                val values = ContentValues().apply { put("connectionState", state) }
+                writableDatabase.update("peers", values, "peerId = ?", arrayOf(peerId))
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to update connection state for $peerId: ${e.message}", e)
+            }
         }
 
         override fun updateLastSeen(peerId: String, lastSeen: Long, rssi: Int) {
-            val values = ContentValues().apply {
-                put("lastSeen", lastSeen)
-                put("rssi", rssi)
+            try {
+                val values = ContentValues().apply {
+                    put("lastSeen", lastSeen)
+                    put("rssi", rssi)
+                }
+                writableDatabase.update("peers", values, "peerId = ?", arrayOf(peerId))
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to update last seen for $peerId: ${e.message}", e)
             }
-            writableDatabase.update("peers", values, "peerId = ?", arrayOf(peerId))
         }
 
         override fun deletePeer(peerId: String) {
-            writableDatabase.delete("peers", "peerId = ?", arrayOf(peerId))
+            try {
+                writableDatabase.delete("peers", "peerId = ?", arrayOf(peerId))
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to delete peer $peerId: ${e.message}", e)
+            }
         }
 
         override fun deleteAllPeers() {
-            writableDatabase.delete("peers", null, null)
+            try {
+                writableDatabase.delete("peers", null, null)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to delete all peers: ${e.message}", e)
+            }
         }
 
         private fun cursorToPeer(c: Cursor) = PeerEntity(
-            peerId = c.getString(c.getColumnIndexOrThrow("peerId")),
-            displayName = c.getString(c.getColumnIndexOrThrow("displayName")),
-            trekId = if (c.isNull(c.getColumnIndexOrThrow("trekId"))) null else c.getString(c.getColumnIndexOrThrow("trekId")),
-            connectionState = c.getString(c.getColumnIndexOrThrow("connectionState")),
-            lastSeen = c.getLong(c.getColumnIndexOrThrow("lastSeen")),
-            rssi = c.getInt(c.getColumnIndexOrThrow("rssi")),
-            batteryLevel = if (c.isNull(c.getColumnIndexOrThrow("batteryLevel"))) null else c.getInt(c.getColumnIndexOrThrow("batteryLevel")),
-            bluetoothAddress = if (c.isNull(c.getColumnIndexOrThrow("bluetoothAddress"))) null else c.getString(c.getColumnIndexOrThrow("bluetoothAddress"))
+            peerId = c.getStringSafe("peerId"),
+            displayName = c.getStringSafe("displayName", "Trekker"),
+            trekId = c.getStringOrNullSafe("trekId"),
+            connectionState = c.getStringSafe("connectionState", "DISCONNECTED"),
+            lastSeen = c.getLongSafe("lastSeen", System.currentTimeMillis()),
+            rssi = c.getIntSafe("rssi", -100),
+            batteryLevel = c.getIntOrNullSafe("batteryLevel"),
+            bluetoothAddress = c.getStringOrNullSafe("bluetoothAddress")
         )
     }
 
@@ -514,35 +772,62 @@ class TrailMeshDatabase private constructor(context: Context) :
         }
 
         override fun getMessageById(messageId: String): MessageEntity? {
-            val cursor = readableDatabase.query("messages", null, "messageId = ?", arrayOf(messageId), null, null, null)
-            return cursor.use { if (it.moveToFirst()) cursorToMessage(it) else null }
+            return try {
+                val cursor = readableDatabase.query("messages", null, "messageId = ?", arrayOf(messageId), null, null, null)
+                cursor.use { if (it.moveToFirst()) cursorToMessage(it) else null }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get message $messageId: ${e.message}", e)
+                null
+            }
         }
 
         override fun getAllMessages(): List<MessageEntity> {
             val list = mutableListOf<MessageEntity>()
-            val cursor = readableDatabase.query("messages", null, null, null, null, null, "createdAt ASC")
-            cursor.use { while (it.moveToNext()) list.add(cursorToMessage(it)) }
+            try {
+                val cursor = readableDatabase.query("messages", null, null, null, null, null, "createdAt ASC")
+                cursor.use {
+                    while (it.moveToNext()) {
+                        try {
+                            list.add(cursorToMessage(it))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Skipping corrupted message row: ${e.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to query all messages: ${e.message}", e)
+            }
             return list
         }
 
         override fun getMessagesForConversation(peerId: String, localNodeId: String): List<MessageEntity> {
             val list = mutableListOf<MessageEntity>()
-            // Direct conversations only: broadcast traffic belongs to its own
-            // thread and must not leak into every peer's history.
-            val sql = """
-                SELECT * FROM messages
-                WHERE type IN ('TEXT', 'SOS', 'IMAGE_START')
-                  AND (
-                    (TRIM(destinationId) = TRIM(?) COLLATE NOCASE
-                        AND TRIM(senderId) = TRIM(?) COLLATE NOCASE)
-                    OR
-                    (TRIM(destinationId) = TRIM(?) COLLATE NOCASE
-                        AND TRIM(senderId) = TRIM(?) COLLATE NOCASE)
-                  )
-                ORDER BY createdAt ASC
-            """.trimIndent()
-            val cursor = readableDatabase.rawQuery(sql, arrayOf(peerId, localNodeId, localNodeId, peerId))
-            cursor.use { while (it.moveToNext()) list.add(cursorToMessage(it)) }
+            try {
+                val sql = """
+                    SELECT * FROM messages
+                    WHERE type IN ('TEXT', 'SOS', 'IMAGE_START')
+                      AND (
+                        (TRIM(destinationId) = TRIM(?) COLLATE NOCASE
+                            AND TRIM(senderId) = TRIM(?) COLLATE NOCASE)
+                        OR
+                        (TRIM(destinationId) = TRIM(?) COLLATE NOCASE
+                            AND TRIM(senderId) = TRIM(?) COLLATE NOCASE)
+                      )
+                    ORDER BY createdAt ASC
+                """.trimIndent()
+                val cursor = readableDatabase.rawQuery(sql, arrayOf(peerId, localNodeId, localNodeId, peerId))
+                cursor.use {
+                    while (it.moveToNext()) {
+                        try {
+                            list.add(cursorToMessage(it))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Skipping corrupted conversation message row: ${e.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get messages for conversation with $peerId: ${e.message}", e)
+            }
             return list
         }
 
@@ -552,103 +837,141 @@ class TrailMeshDatabase private constructor(context: Context) :
             localNodeId: String
         ): List<MessageEntity> {
             val list = mutableListOf<MessageEntity>()
-            val general = com.example.mini_project.domain.model.Message.isGeneralTrek(trekId)
-            val trekPredicate = if (general) {
-                "(TRIM(trekId) = '' OR UPPER(TRIM(trekId)) = 'DEFAULT_TREK')"
-            } else {
-                "UPPER(TRIM(trekId)) = UPPER(TRIM(?))"
+            try {
+                val general = com.example.mini_project.domain.model.Message.isGeneralTrek(trekId)
+                val trekPredicate = if (general) {
+                    "(TRIM(trekId) = '' OR UPPER(TRIM(trekId)) = 'DEFAULT_TREK')"
+                } else {
+                    "UPPER(TRIM(trekId)) = UPPER(TRIM(?))"
+                }
+                val baseArgs = mutableListOf<String>()
+                if (!general) baseArgs.add(trekId)
+                baseArgs.addAll(listOf(peerId, localNodeId, localNodeId, peerId))
+                val sql = """
+                    SELECT * FROM messages
+                    WHERE type IN ('TEXT', 'SOS', 'IMAGE_START')
+                      AND $trekPredicate
+                      AND (
+                        (TRIM(destinationId) = TRIM(?) COLLATE NOCASE
+                            AND TRIM(senderId) = TRIM(?) COLLATE NOCASE)
+                        OR
+                        (TRIM(destinationId) = TRIM(?) COLLATE NOCASE
+                            AND TRIM(senderId) = TRIM(?) COLLATE NOCASE)
+                      )
+                    ORDER BY createdAt ASC
+                """.trimIndent()
+                val cursor = readableDatabase.rawQuery(sql, baseArgs.toTypedArray())
+                cursor.use {
+                    while (it.moveToNext()) {
+                        try {
+                            list.add(cursorToMessage(it))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Skipping corrupted trek message row: ${e.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get trek messages: ${e.message}", e)
             }
-            val baseArgs = mutableListOf<String>()
-            if (!general) baseArgs.add(trekId)
-            baseArgs.addAll(listOf(peerId, localNodeId, localNodeId, peerId))
-            val sql = """
-                SELECT * FROM messages
-                WHERE type IN ('TEXT', 'SOS', 'IMAGE_START')
-                  AND $trekPredicate
-                  AND (
-                    (TRIM(destinationId) = TRIM(?) COLLATE NOCASE
-                        AND TRIM(senderId) = TRIM(?) COLLATE NOCASE)
-                    OR
-                    (TRIM(destinationId) = TRIM(?) COLLATE NOCASE
-                        AND TRIM(senderId) = TRIM(?) COLLATE NOCASE)
-                  )
-                ORDER BY createdAt ASC
-            """.trimIndent()
-            val cursor = readableDatabase.rawQuery(sql, baseArgs.toTypedArray())
-            cursor.use { while (it.moveToNext()) list.add(cursorToMessage(it)) }
             return list
         }
 
         override fun getQueuedMessages(): List<MessageEntity> {
             val list = mutableListOf<MessageEntity>()
-            val cursor = readableDatabase.query("messages", null, "status = 'QUEUED'", null, null, null, "priority DESC, createdAt ASC")
-            cursor.use { while (it.moveToNext()) list.add(cursorToMessage(it)) }
+            try {
+                val cursor = readableDatabase.query("messages", null, "status = 'QUEUED'", null, null, null, "priority DESC, createdAt ASC")
+                cursor.use {
+                    while (it.moveToNext()) {
+                        try {
+                            list.add(cursorToMessage(it))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Skipping corrupted queued message row: ${e.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get queued messages: ${e.message}", e)
+            }
             return list
         }
 
         override fun getPendingRetryMessages(maxRetries: Int): List<MessageEntity> {
             val list = mutableListOf<MessageEntity>()
-            // QUEUED/RETRYING: no route or GATT failed. SENDING/FORWARDED: radio
-            // accepted but no E2E ACK yet -> retry after timeout (filtered by age
-            // in StoreAndForwardEngine to avoid instant duplicate storms).
-            // Include retryCount == maxRetries so the engine can observe the
-            // exhausted budget and mark the message FAILED; with "<" that branch
-            // was unreachable and messages stayed RETRYING forever.
-            val cursor = readableDatabase.query(
-                "messages",
-                null,
-                "(status = 'QUEUED' OR status = 'RETRYING' OR status = 'SENDING' OR status = 'FORWARDED') AND retryCount <= ?",
-                arrayOf(maxRetries.toString()),
-                null,
-                null,
-                "priority DESC, createdAt ASC"
-            )
-            cursor.use { while (it.moveToNext()) list.add(cursorToMessage(it)) }
+            try {
+                val cursor = readableDatabase.query(
+                    "messages",
+                    null,
+                    "(status = 'QUEUED' OR status = 'RETRYING' OR status = 'SENDING' OR status = 'FORWARDED') AND retryCount <= ?",
+                    arrayOf(maxRetries.toString()),
+                    null,
+                    null,
+                    "priority DESC, createdAt ASC"
+                )
+                cursor.use {
+                    while (it.moveToNext()) {
+                        try {
+                            list.add(cursorToMessage(it))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Skipping corrupted retry message row: ${e.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get pending retry messages: ${e.message}", e)
+            }
             return list
         }
 
         override fun updateMessageStatus(messageId: String, status: String, retryIncrement: Boolean) {
-            // DELIVERED is terminal. FAILED is terminal except for a late E2E
-            // ACK that proves the peer actually saved the message. Enforcing
-            // this in SQL closes the race where a slow GATT/relay callback
-            // overwrote DELIVERED with SENDING/RETRYING minutes later.
-            val guard = "WHERE messageId = ? AND (" +
-                "status NOT IN ('DELIVERED','FAILED') OR ? = 'DELIVERED' OR " +
-                "(status = 'FAILED' AND ? = 'FAILED'))"
-            val sql = if (retryIncrement) {
-                "UPDATE messages SET status = ?, retryCount = retryCount + 1 $guard"
-            } else {
-                "UPDATE messages SET status = ? $guard"
+            try {
+                val guard = "WHERE messageId = ? AND (" +
+                    "status NOT IN ('DELIVERED','FAILED') OR ? = 'DELIVERED' OR " +
+                    "(status = 'FAILED' AND ? = 'FAILED'))"
+                val sql = if (retryIncrement) {
+                    "UPDATE messages SET status = ?, retryCount = retryCount + 1 $guard"
+                } else {
+                    "UPDATE messages SET status = ? $guard"
+                }
+                writableDatabase.execSQL(sql, arrayOf(status, messageId, status, status))
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to update message status for $messageId: ${e.message}", e)
             }
-            writableDatabase.execSQL(sql, arrayOf(status, messageId, status, status))
         }
 
         override fun resetMessageForRetry(messageId: String) {
-            writableDatabase.execSQL(
-                "UPDATE messages SET status = 'QUEUED', retryCount = 0 WHERE messageId = ?",
-                arrayOf(messageId)
-            )
+            try {
+                writableDatabase.execSQL(
+                    "UPDATE messages SET status = 'QUEUED', retryCount = 0 WHERE messageId = ?",
+                    arrayOf(messageId)
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to reset message for retry $messageId: ${e.message}", e)
+            }
         }
 
         override fun deleteMessage(messageId: String) {
-            writableDatabase.delete("messages", "messageId = ?", arrayOf(messageId))
+            try {
+                writableDatabase.delete("messages", "messageId = ?", arrayOf(messageId))
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to delete message $messageId: ${e.message}", e)
+            }
         }
 
         private fun cursorToMessage(c: Cursor) = MessageEntity(
-            messageId = c.getString(c.getColumnIndexOrThrow("messageId")),
-            senderId = c.getString(c.getColumnIndexOrThrow("senderId")),
-            senderName = c.getString(c.getColumnIndexOrThrow("senderName")),
-            destinationId = c.getString(c.getColumnIndexOrThrow("destinationId")),
-            trekId = c.getString(c.getColumnIndexOrThrow("trekId")),
-            type = c.getString(c.getColumnIndexOrThrow("type")),
-            payload = c.getString(c.getColumnIndexOrThrow("payload")),
-            priority = c.getInt(c.getColumnIndexOrThrow("priority")),
-            ttl = c.getInt(c.getColumnIndexOrThrow("ttl")),
-            createdAt = c.getLong(c.getColumnIndexOrThrow("createdAt")),
-            status = c.getString(c.getColumnIndexOrThrow("status")),
-            retryCount = c.getInt(c.getColumnIndexOrThrow("retryCount")),
-            hopCount = c.getInt(c.getColumnIndexOrThrow("hopCount")),
-            isOutgoing = c.getInt(c.getColumnIndexOrThrow("isOutgoing")) == 1
+            messageId = c.getStringSafe("messageId"),
+            senderId = c.getStringSafe("senderId"),
+            senderName = c.getStringSafe("senderName", "Trekker"),
+            destinationId = c.getStringSafe("destinationId", Message.BROADCAST_DESTINATION),
+            trekId = c.getStringSafe("trekId", "DEFAULT_TREK"),
+            type = c.getStringSafe("type", "TEXT"),
+            payload = c.getStringSafe("payload"),
+            priority = c.getIntSafe("priority", 1),
+            ttl = c.getIntSafe("ttl", 7),
+            createdAt = c.getLongSafe("createdAt", System.currentTimeMillis()),
+            status = c.getStringSafe("status", "QUEUED"),
+            retryCount = c.getIntSafe("retryCount", 0),
+            hopCount = c.getIntSafe("hopCount", 0),
+            isOutgoing = c.getIntSafe("isOutgoing", 0) == 1
         )
     }
 
@@ -669,34 +992,45 @@ class TrailMeshDatabase private constructor(context: Context) :
 
         override fun getAllReads(): Map<String, Long> {
             val reads = LinkedHashMap<String, Long>()
-            val cursor = readableDatabase.query(
-                "conversation_reads",
-                arrayOf("conversationId", "lastReadAt"),
-                null,
-                null,
-                null,
-                null,
-                null
-            )
-            cursor.use {
-                while (it.moveToNext()) {
-                    reads[it.getString(0)] = it.getLong(1)
+            try {
+                val cursor = readableDatabase.query(
+                    "conversation_reads",
+                    arrayOf("conversationId", "lastReadAt"),
+                    null,
+                    null,
+                    null,
+                    null,
+                    null
+                )
+                cursor.use {
+                    while (it.moveToNext()) {
+                        val key = if (!it.isNull(0)) it.getString(0) else null
+                        if (!key.isNullOrBlank()) {
+                            reads[key] = it.getLong(1)
+                        }
+                    }
                 }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to query all reads: ${e.message}", e)
             }
             return reads
         }
 
         override fun markRead(conversationId: String, timestamp: Long) {
-            val values = ContentValues().apply {
-                put("conversationId", normalizeConversationId(conversationId))
-                put("lastReadAt", timestamp)
+            try {
+                val values = ContentValues().apply {
+                    put("conversationId", normalizeConversationId(conversationId))
+                    put("lastReadAt", timestamp)
+                }
+                writableDatabase.insertWithOnConflict(
+                    "conversation_reads",
+                    null,
+                    values,
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to mark conversation read for $conversationId: ${e.message}", e)
             }
-            writableDatabase.insertWithOnConflict(
-                "conversation_reads",
-                null,
-                values,
-                SQLiteDatabase.CONFLICT_REPLACE
-            )
         }
 
         private fun normalizeConversationId(id: String): String =
@@ -705,78 +1039,115 @@ class TrailMeshDatabase private constructor(context: Context) :
 
     val routeDao: RouteDao = object : RouteDao {
         override fun insertOrUpdate(route: RouteEntity) {
-            val values = ContentValues().apply {
-                put("source", route.source)
-                put("destination", route.destination)
-                put("pathJson", route.pathJson)
-                put("hopCount", route.hopCount)
-                put("createdAt", route.createdAt)
-                put("expiresAt", route.expiresAt)
-                put("isValid", if (route.isValid) 1 else 0)
+            try {
+                val values = ContentValues().apply {
+                    put("source", route.source)
+                    put("destination", route.destination)
+                    put("pathJson", route.pathJson)
+                    put("hopCount", route.hopCount)
+                    put("createdAt", route.createdAt)
+                    put("expiresAt", route.expiresAt)
+                    put("isValid", if (route.isValid) 1 else 0)
+                }
+                writableDatabase.insertWithOnConflict("routes", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to insert or update route ${route.source}->${route.destination}: ${e.message}", e)
             }
-            writableDatabase.insertWithOnConflict("routes", null, values, SQLiteDatabase.CONFLICT_REPLACE)
         }
 
         override fun getRoute(source: String, destination: String): RouteEntity? {
-            val cursor = readableDatabase.query(
-                "routes",
-                null,
-                "source = ? AND destination = ? AND isValid = 1",
-                arrayOf(source, destination),
-                null,
-                null,
+            return try {
+                val cursor = readableDatabase.query(
+                    "routes",
+                    null,
+                    "source = ? AND destination = ? AND isValid = 1",
+                    arrayOf(source, destination),
+                    null,
+                    null,
+                    null
+                )
+                cursor.use { if (it.moveToFirst()) cursorToRoute(it) else null }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get route $source->$destination: ${e.message}", e)
                 null
-            )
-            return cursor.use { if (it.moveToFirst()) cursorToRoute(it) else null }
+            }
         }
 
         override fun getAllValidRoutes(currentTime: Long): List<RouteEntity> {
             val list = mutableListOf<RouteEntity>()
-            val cursor = readableDatabase.query(
-                "routes",
-                null,
-                "isValid = 1 AND expiresAt > ?",
-                arrayOf(currentTime.toString()),
-                null,
-                null,
-                "hopCount ASC"
-            )
-            cursor.use { while (it.moveToNext()) list.add(cursorToRoute(it)) }
+            try {
+                val cursor = readableDatabase.query(
+                    "routes",
+                    null,
+                    "isValid = 1 AND expiresAt > ?",
+                    arrayOf(currentTime.toString()),
+                    null,
+                    null,
+                    "hopCount ASC"
+                )
+                cursor.use {
+                    while (it.moveToNext()) {
+                        try {
+                            list.add(cursorToRoute(it))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Skipping corrupted route row: ${e.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to query valid routes: ${e.message}", e)
+            }
             return list
         }
 
         override fun invalidateRoute(source: String, destination: String) {
-            val values = ContentValues().apply { put("isValid", 0) }
-            writableDatabase.update("routes", values, "source = ? AND destination = ?", arrayOf(source, destination))
+            try {
+                val values = ContentValues().apply { put("isValid", 0) }
+                writableDatabase.update("routes", values, "source = ? AND destination = ?", arrayOf(source, destination))
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to invalidate route $source->$destination: ${e.message}", e)
+            }
         }
 
         override fun invalidateAllRoutesThroughNode(nodeId: String) {
-            val cursor = readableDatabase.query("routes", null, "isValid = 1", null, null, null, null)
-            cursor.use {
-                while (it.moveToNext()) {
-                    val path = it.getString(it.getColumnIndexOrThrow("pathJson"))
-                    if (path.contains(nodeId)) {
-                        val src = it.getString(it.getColumnIndexOrThrow("source"))
-                        val dst = it.getString(it.getColumnIndexOrThrow("destination"))
-                        invalidateRoute(src, dst)
-                    }
-                }
+            val safeNode = nodeId.trim()
+            if (safeNode.isBlank()) return
+            try {
+                // Atomic SQL update prevents cursor-holding lock collision with writers
+                writableDatabase.execSQL(
+                    """
+                    UPDATE routes SET isValid = 0 
+                    WHERE isValid = 1 AND (
+                        pathJson = ? OR 
+                        pathJson LIKE ? OR 
+                        pathJson LIKE ? OR 
+                        pathJson LIKE ?
+                    )
+                    """.trimIndent(),
+                    arrayOf(safeNode, "$safeNode,%", "%,$safeNode", "%,$safeNode,%")
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to invalidate routes through node $nodeId: ${e.message}", e)
             }
         }
 
         override fun deleteExpiredRoutes(currentTime: Long) {
-            writableDatabase.delete("routes", "expiresAt <= ?", arrayOf(currentTime.toString()))
+            try {
+                writableDatabase.delete("routes", "expiresAt <= ?", arrayOf(currentTime.toString()))
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to delete expired routes: ${e.message}", e)
+            }
         }
 
         private fun cursorToRoute(c: Cursor) = RouteEntity(
-            id = c.getLong(c.getColumnIndexOrThrow("id")),
-            source = c.getString(c.getColumnIndexOrThrow("source")),
-            destination = c.getString(c.getColumnIndexOrThrow("destination")),
-            pathJson = c.getString(c.getColumnIndexOrThrow("pathJson")),
-            hopCount = c.getInt(c.getColumnIndexOrThrow("hopCount")),
-            createdAt = c.getLong(c.getColumnIndexOrThrow("createdAt")),
-            expiresAt = c.getLong(c.getColumnIndexOrThrow("expiresAt")),
-            isValid = c.getInt(c.getColumnIndexOrThrow("isValid")) == 1
+            id = c.getLongSafe("id", 0L),
+            source = c.getStringSafe("source"),
+            destination = c.getStringSafe("destination"),
+            pathJson = c.getStringSafe("pathJson"),
+            hopCount = c.getIntSafe("hopCount", 1),
+            createdAt = c.getLongSafe("createdAt", System.currentTimeMillis()),
+            expiresAt = c.getLongSafe("expiresAt", System.currentTimeMillis() + 60_000L),
+            isValid = c.getIntSafe("isValid", 1) == 1
         )
     }
 
@@ -801,113 +1172,170 @@ class TrailMeshDatabase private constructor(context: Context) :
         }
 
         override fun updateTransferStatus(transferId: String, status: String, receivedChunks: Int) {
-            val values = ContentValues().apply {
-                put("status", status)
-                put("receivedChunks", receivedChunks)
+            try {
+                val values = ContentValues().apply {
+                    put("status", status)
+                    put("receivedChunks", receivedChunks)
+                }
+                writableDatabase.update("image_transfers", values, "transferId = ?", arrayOf(transferId))
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to update transfer status for $transferId: ${e.message}", e)
             }
-            writableDatabase.update("image_transfers", values, "transferId = ?", arrayOf(transferId))
         }
 
         override fun getTransferById(transferId: String): ImageTransferEntity? {
-            val cursor = readableDatabase.query("image_transfers", null, "transferId = ?", arrayOf(transferId), null, null, null)
-            return cursor.use { if (it.moveToFirst()) cursorToTransfer(it) else null }
+            return try {
+                val cursor = readableDatabase.query("image_transfers", null, "transferId = ?", arrayOf(transferId), null, null, null)
+                cursor.use { if (it.moveToFirst()) cursorToTransfer(it) else null }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get transfer $transferId: ${e.message}", e)
+                null
+            }
         }
 
         override fun getAllTransfers(): List<ImageTransferEntity> {
             val list = mutableListOf<ImageTransferEntity>()
-            val cursor = readableDatabase.query("image_transfers", null, null, null, null, null, "createdAt DESC")
-            cursor.use { while (it.moveToNext()) list.add(cursorToTransfer(it)) }
+            try {
+                val cursor = readableDatabase.query("image_transfers", null, null, null, null, null, "createdAt DESC")
+                cursor.use {
+                    while (it.moveToNext()) {
+                        try {
+                            list.add(cursorToTransfer(it))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Skipping corrupted image transfer row: ${e.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to query image transfers: ${e.message}", e)
+            }
             return list
         }
 
         override fun insertChunk(chunk: ImageChunkEntity) {
-            val values = ContentValues().apply {
-                put("chunkId", chunk.chunkId)
-                put("transferId", chunk.transferId)
-                put("sequenceNumber", chunk.sequenceNumber)
-                put("totalChunks", chunk.totalChunks)
-                put("payload", chunk.payload)
-                put("checksum", chunk.checksum)
-                put("status", chunk.status)
+            try {
+                val values = ContentValues().apply {
+                    put("chunkId", chunk.chunkId)
+                    put("transferId", chunk.transferId)
+                    put("sequenceNumber", chunk.sequenceNumber)
+                    put("totalChunks", chunk.totalChunks)
+                    put("payload", chunk.payload)
+                    put("checksum", chunk.checksum)
+                    put("status", chunk.status)
+                }
+                writableDatabase.insertWithOnConflict("image_chunks", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to insert chunk ${chunk.chunkId}: ${e.message}", e)
             }
-            writableDatabase.insertWithOnConflict("image_chunks", null, values, SQLiteDatabase.CONFLICT_REPLACE)
         }
 
         override fun getChunksForTransfer(transferId: String): List<ImageChunkEntity> {
             val list = mutableListOf<ImageChunkEntity>()
-            val cursor = readableDatabase.query("image_chunks", null, "transferId = ?", arrayOf(transferId), null, null, "sequenceNumber ASC")
-            cursor.use { while (it.moveToNext()) list.add(cursorToChunk(it)) }
+            try {
+                val cursor = readableDatabase.query("image_chunks", null, "transferId = ?", arrayOf(transferId), null, null, "sequenceNumber ASC")
+                cursor.use {
+                    while (it.moveToNext()) {
+                        try {
+                            list.add(cursorToChunk(it))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Skipping corrupted chunk row: ${e.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get chunks for transfer $transferId: ${e.message}", e)
+            }
             return list
         }
 
         override fun getReceivedChunkIndices(transferId: String): List<Int> {
             val list = mutableListOf<Int>()
-            val cursor = readableDatabase.query("image_chunks", arrayOf("sequenceNumber"), "transferId = ?", arrayOf(transferId), null, null, "sequenceNumber ASC")
-            cursor.use { while (it.moveToNext()) list.add(it.getInt(0)) }
+            try {
+                val cursor = readableDatabase.query("image_chunks", arrayOf("sequenceNumber"), "transferId = ?", arrayOf(transferId), null, null, "sequenceNumber ASC")
+                cursor.use { while (it.moveToNext()) list.add(it.getInt(0)) }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get received chunk indices for $transferId: ${e.message}", e)
+            }
             return list
         }
 
         override fun deleteChunks(transferId: String) {
-            writableDatabase.delete("image_chunks", "transferId = ?", arrayOf(transferId))
+            try {
+                writableDatabase.delete("image_chunks", "transferId = ?", arrayOf(transferId))
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to delete chunks for $transferId: ${e.message}", e)
+            }
         }
 
         private fun cursorToTransfer(c: Cursor) = ImageTransferEntity(
-            transferId = c.getString(c.getColumnIndexOrThrow("transferId")),
-            messageId = c.getString(c.getColumnIndexOrThrow("messageId")),
-            senderId = c.getString(c.getColumnIndexOrThrow("senderId")),
-            receiverId = c.getString(c.getColumnIndexOrThrow("receiverId")),
-            trekId = c.getString(c.getColumnIndexOrThrow("trekId")),
-            totalChunks = c.getInt(c.getColumnIndexOrThrow("totalChunks")),
-            receivedChunks = c.getInt(c.getColumnIndexOrThrow("receivedChunks")),
-            checksum = c.getString(c.getColumnIndexOrThrow("checksum")),
-            status = c.getString(c.getColumnIndexOrThrow("status")),
-            filePath = if (c.isNull(c.getColumnIndexOrThrow("filePath"))) null else c.getString(c.getColumnIndexOrThrow("filePath")),
-            mimeType = c.getString(c.getColumnIndexOrThrow("mimeType")),
-            totalBytes = c.getLong(c.getColumnIndexOrThrow("totalBytes")),
-            createdAt = c.getLong(c.getColumnIndexOrThrow("createdAt"))
+            transferId = c.getStringSafe("transferId"),
+            messageId = c.getStringSafe("messageId"),
+            senderId = c.getStringSafe("senderId"),
+            receiverId = c.getStringSafe("receiverId"),
+            trekId = c.getStringSafe("trekId", "DEFAULT_TREK"),
+            totalChunks = c.getIntSafe("totalChunks", 0),
+            receivedChunks = c.getIntSafe("receivedChunks", 0),
+            checksum = c.getStringSafe("checksum"),
+            status = c.getStringSafe("status", "INITIATED"),
+            filePath = c.getStringOrNullSafe("filePath"),
+            mimeType = c.getStringSafe("mimeType", "image/jpeg"),
+            totalBytes = c.getLongSafe("totalBytes", 0L),
+            createdAt = c.getLongSafe("createdAt", System.currentTimeMillis())
         )
 
         private fun cursorToChunk(c: Cursor) = ImageChunkEntity(
-            chunkId = c.getString(c.getColumnIndexOrThrow("chunkId")),
-            transferId = c.getString(c.getColumnIndexOrThrow("transferId")),
-            sequenceNumber = c.getInt(c.getColumnIndexOrThrow("sequenceNumber")),
-            totalChunks = c.getInt(c.getColumnIndexOrThrow("totalChunks")),
-            payload = c.getBlob(c.getColumnIndexOrThrow("payload")),
-            checksum = c.getLong(c.getColumnIndexOrThrow("checksum")),
-            status = c.getString(c.getColumnIndexOrThrow("status"))
+            chunkId = c.getStringSafe("chunkId"),
+            transferId = c.getStringSafe("transferId"),
+            sequenceNumber = c.getIntSafe("sequenceNumber", 0),
+            totalChunks = c.getIntSafe("totalChunks", 0),
+            payload = c.getBlobSafe("payload"),
+            checksum = c.getLongSafe("checksum", 0L),
+            status = c.getStringSafe("status", "PENDING")
         )
     }
 
     val acknowledgementDao: AcknowledgementDao = object : AcknowledgementDao {
         override fun insert(ack: AcknowledgementEntity) {
-            val values = ContentValues().apply {
-                put("messageId", ack.messageId)
-                put("senderId", ack.senderId)
-                put("receiverId", ack.receiverId)
-                put("isEndToEnd", if (ack.isEndToEnd) 1 else 0)
-                put("status", ack.status)
-                put("timestamp", ack.timestamp)
+            try {
+                val values = ContentValues().apply {
+                    put("messageId", ack.messageId)
+                    put("senderId", ack.senderId)
+                    put("receiverId", ack.receiverId)
+                    put("isEndToEnd", if (ack.isEndToEnd) 1 else 0)
+                    put("status", ack.status)
+                    put("timestamp", ack.timestamp)
+                }
+                writableDatabase.insert("acknowledgements", null, values)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to insert acknowledgement: ${e.message}", e)
             }
-            writableDatabase.insert("acknowledgements", null, values)
         }
 
         override fun getAcksForMessage(messageId: String): List<AcknowledgementEntity> {
             val list = mutableListOf<AcknowledgementEntity>()
-            val cursor = readableDatabase.query("acknowledgements", null, "messageId = ?", arrayOf(messageId), null, null, "timestamp ASC")
-            cursor.use {
-                while (it.moveToNext()) {
-                    list.add(
-                        AcknowledgementEntity(
-                            id = it.getLong(it.getColumnIndexOrThrow("id")),
-                            messageId = it.getString(it.getColumnIndexOrThrow("messageId")),
-                            senderId = it.getString(it.getColumnIndexOrThrow("senderId")),
-                            receiverId = it.getString(it.getColumnIndexOrThrow("receiverId")),
-                            isEndToEnd = it.getInt(it.getColumnIndexOrThrow("isEndToEnd")) == 1,
-                            status = it.getString(it.getColumnIndexOrThrow("status")),
-                            timestamp = it.getLong(it.getColumnIndexOrThrow("timestamp"))
-                        )
-                    )
+            try {
+                val cursor = readableDatabase.query("acknowledgements", null, "messageId = ?", arrayOf(messageId), null, null, "timestamp ASC")
+                cursor.use {
+                    while (it.moveToNext()) {
+                        try {
+                            list.add(
+                                AcknowledgementEntity(
+                                    id = it.getLongSafe("id", 0L),
+                                    messageId = it.getStringSafe("messageId"),
+                                    senderId = it.getStringSafe("senderId"),
+                                    receiverId = it.getStringSafe("receiverId"),
+                                    isEndToEnd = it.getIntSafe("isEndToEnd", 0) == 1,
+                                    status = it.getStringSafe("status"),
+                                    timestamp = it.getLongSafe("timestamp", System.currentTimeMillis())
+                                )
+                            )
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Skipping corrupted ack row: ${e.message}")
+                        }
+                    }
                 }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get acks for message $messageId: ${e.message}", e)
             }
             return list
         }
@@ -915,33 +1343,42 @@ class TrailMeshDatabase private constructor(context: Context) :
 
     val sosIncidentDao: SosIncidentDao = object : SosIncidentDao {
         override fun insertOrUpdate(incident: SosIncidentEntity) {
-            val values = ContentValues().apply {
-                put("sosId", incident.sosId)
-                put("trekId", incident.trekId)
-                put("senderId", incident.senderId)
-                put("senderName", incident.senderName)
-                put("createdAt", incident.createdAt)
-                put("latitude", incident.latitude)
-                put("longitude", incident.longitude)
-                put("locationAccuracyMeters", incident.locationAccuracyMeters)
-                put("locationAgeMs", incident.locationAgeMs)
-                put("message", incident.message)
-                put("status", incident.status)
-                put("escalationDeadline", incident.escalationDeadline)
-                put("updatedAt", incident.updatedAt)
-                put("origin", if (incident.origin) 1 else 0)
-                put("escalationBroadcastAt", incident.escalationBroadcastAt)
+            try {
+                val values = ContentValues().apply {
+                    put("sosId", incident.sosId)
+                    put("trekId", incident.trekId)
+                    put("senderId", incident.senderId)
+                    put("senderName", incident.senderName)
+                    put("createdAt", incident.createdAt)
+                    put("latitude", incident.latitude)
+                    put("longitude", incident.longitude)
+                    put("locationAccuracyMeters", incident.locationAccuracyMeters)
+                    put("locationAgeMs", incident.locationAgeMs)
+                    put("message", incident.message)
+                    put("status", incident.status)
+                    put("escalationDeadline", incident.escalationDeadline)
+                    put("updatedAt", incident.updatedAt)
+                    put("origin", if (incident.origin) 1 else 0)
+                    put("escalationBroadcastAt", incident.escalationBroadcastAt)
+                }
+                writableDatabase.insertWithOnConflict(
+                    "sos_incidents", null, values, SQLiteDatabase.CONFLICT_REPLACE
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to insert or update SOS incident ${incident.sosId}: ${e.message}", e)
             }
-            writableDatabase.insertWithOnConflict(
-                "sos_incidents", null, values, SQLiteDatabase.CONFLICT_REPLACE
-            )
         }
 
         override fun getIncident(sosId: String): SosIncidentEntity? {
-            val cursor = readableDatabase.query(
-                "sos_incidents", null, "sosId = ?", arrayOf(sosId), null, null, null
-            )
-            return cursor.use { if (it.moveToFirst()) cursorToSos(it) else null }
+            return try {
+                val cursor = readableDatabase.query(
+                    "sos_incidents", null, "sosId = ?", arrayOf(sosId), null, null, null
+                )
+                cursor.use { if (it.moveToFirst()) cursorToSos(it) else null }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get SOS incident $sosId: ${e.message}", e)
+                null
+            }
         }
 
         override fun getAllIncidents(): List<SosIncidentEntity> =
@@ -955,97 +1392,141 @@ class TrailMeshDatabase private constructor(context: Context) :
 
         private fun querySos(selection: String?, args: Array<String>?): List<SosIncidentEntity> {
             val list = mutableListOf<SosIncidentEntity>()
-            val cursor = readableDatabase.query(
-                "sos_incidents", null, selection, args, null, null, "createdAt DESC"
-            )
-            cursor.use { while (it.moveToNext()) list.add(cursorToSos(it)) }
+            try {
+                val cursor = readableDatabase.query(
+                    "sos_incidents", null, selection, args, null, null, "createdAt DESC"
+                )
+                cursor.use {
+                    while (it.moveToNext()) {
+                        try {
+                            list.add(cursorToSos(it))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Skipping corrupted SOS row: ${e.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to query SOS incidents: ${e.message}", e)
+            }
             return list
         }
 
         override fun insertAck(ack: SosAckEntity): Boolean {
-            val values = ContentValues().apply {
-                put("sosId", ack.sosId)
-                put("responderId", ack.responderId)
-                put("responderName", ack.responderName)
-                put("type", ack.type)
-                put("message", ack.message)
-                put("timestamp", ack.timestamp)
+            return try {
+                val values = ContentValues().apply {
+                    put("sosId", ack.sosId)
+                    put("responderId", ack.responderId)
+                    put("responderName", ack.responderName)
+                    put("type", ack.type)
+                    put("message", ack.message)
+                    put("timestamp", ack.timestamp)
+                }
+                writableDatabase.insertWithOnConflict(
+                    "sos_acknowledgements", null, values, SQLiteDatabase.CONFLICT_IGNORE
+                ) != -1L
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to insert SOS ack: ${e.message}", e)
+                false
             }
-            return writableDatabase.insertWithOnConflict(
-                "sos_acknowledgements", null, values, SQLiteDatabase.CONFLICT_IGNORE
-            ) != -1L
         }
 
         override fun getAcks(sosId: String): List<SosAckEntity> {
             val list = mutableListOf<SosAckEntity>()
-            val cursor = readableDatabase.query(
-                "sos_acknowledgements", null, "sosId = ?", arrayOf(sosId), null, null, "timestamp ASC"
-            )
-            cursor.use { while (it.moveToNext()) list.add(cursorToAck(it)) }
+            try {
+                val cursor = readableDatabase.query(
+                    "sos_acknowledgements", null, "sosId = ?", arrayOf(sosId), null, null, "timestamp ASC"
+                )
+                cursor.use {
+                    while (it.moveToNext()) {
+                        try {
+                            list.add(cursorToAck(it))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Skipping corrupted SOS ack row: ${e.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get acks for SOS $sosId: ${e.message}", e)
+            }
             return list
         }
 
         override fun getExplicitAckCount(sosId: String): Int {
-            val cursor = readableDatabase.rawQuery(
-                "SELECT COUNT(DISTINCT responderId) FROM sos_acknowledgements WHERE sosId = ?",
-                arrayOf(sosId)
-            )
-            return cursor.use { if (it.moveToFirst()) it.getInt(0) else 0 }
+            return try {
+                val cursor = readableDatabase.rawQuery(
+                    "SELECT COUNT(DISTINCT responderId) FROM sos_acknowledgements WHERE sosId = ?",
+                    arrayOf(sosId)
+                )
+                cursor.use { if (it.moveToFirst()) it.getInt(0) else 0 }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get explicit ack count for SOS $sosId: ${e.message}", e)
+                0
+            }
         }
 
         private fun cursorToSos(c: Cursor) = SosIncidentEntity(
-            sosId = c.getString(c.getColumnIndexOrThrow("sosId")),
-            trekId = c.getString(c.getColumnIndexOrThrow("trekId")),
-            senderId = c.getString(c.getColumnIndexOrThrow("senderId")),
-            senderName = c.getString(c.getColumnIndexOrThrow("senderName")),
-            createdAt = c.getLong(c.getColumnIndexOrThrow("createdAt")),
-            latitude = if (c.isNull(c.getColumnIndexOrThrow("latitude"))) null else c.getDouble(c.getColumnIndexOrThrow("latitude")),
-            longitude = if (c.isNull(c.getColumnIndexOrThrow("longitude"))) null else c.getDouble(c.getColumnIndexOrThrow("longitude")),
-            locationAccuracyMeters = if (c.isNull(c.getColumnIndexOrThrow("locationAccuracyMeters"))) null else c.getFloat(c.getColumnIndexOrThrow("locationAccuracyMeters")),
-            locationAgeMs = if (c.isNull(c.getColumnIndexOrThrow("locationAgeMs"))) null else c.getLong(c.getColumnIndexOrThrow("locationAgeMs")),
-            message = c.getString(c.getColumnIndexOrThrow("message")),
-            status = c.getString(c.getColumnIndexOrThrow("status")),
-            escalationDeadline = c.getLong(c.getColumnIndexOrThrow("escalationDeadline")),
-            updatedAt = c.getLong(c.getColumnIndexOrThrow("updatedAt")),
-            origin = c.getInt(c.getColumnIndexOrThrow("origin")) == 1,
-            escalationBroadcastAt = if (c.isNull(c.getColumnIndexOrThrow("escalationBroadcastAt"))) null else c.getLong(c.getColumnIndexOrThrow("escalationBroadcastAt"))
+            sosId = c.getStringSafe("sosId"),
+            trekId = c.getStringSafe("trekId", "DEFAULT_TREK"),
+            senderId = c.getStringSafe("senderId"),
+            senderName = c.getStringSafe("senderName", "Hiker"),
+            createdAt = c.getLongSafe("createdAt", System.currentTimeMillis()),
+            latitude = c.getDoubleOrNullSafe("latitude"),
+            longitude = c.getDoubleOrNullSafe("longitude"),
+            locationAccuracyMeters = c.getFloatOrNullSafe("locationAccuracyMeters"),
+            locationAgeMs = c.getLongOrNullSafe("locationAgeMs"),
+            message = c.getStringSafe("message"),
+            status = c.getStringSafe("status", "ACTIVE"),
+            escalationDeadline = c.getLongSafe("escalationDeadline", System.currentTimeMillis() + 180_000L),
+            updatedAt = c.getLongSafe("updatedAt", System.currentTimeMillis()),
+            origin = c.getIntSafe("origin", 0) == 1,
+            escalationBroadcastAt = c.getLongOrNullSafe("escalationBroadcastAt")
         )
 
         private fun cursorToAck(c: Cursor) = SosAckEntity(
-            id = c.getLong(c.getColumnIndexOrThrow("id")),
-            sosId = c.getString(c.getColumnIndexOrThrow("sosId")),
-            responderId = c.getString(c.getColumnIndexOrThrow("responderId")),
-            responderName = c.getString(c.getColumnIndexOrThrow("responderName")),
-            type = c.getString(c.getColumnIndexOrThrow("type")),
-            message = c.getString(c.getColumnIndexOrThrow("message")),
-            timestamp = c.getLong(c.getColumnIndexOrThrow("timestamp"))
+            id = c.getLongSafe("id", 0L),
+            sosId = c.getStringSafe("sosId"),
+            responderId = c.getStringSafe("responderId"),
+            responderName = c.getStringSafe("responderName", "Responder"),
+            type = c.getStringSafe("type", "ACKNOWLEDGED"),
+            message = c.getStringSafe("message"),
+            timestamp = c.getLongSafe("timestamp", System.currentTimeMillis())
         )
     }
 
     val memberEventDao: MemberEventDao = object : MemberEventDao {
         override fun insert(event: MemberEventEntity): Boolean {
-            val values = ContentValues().apply {
-                put("eventId", event.eventId)
-                put("trekId", event.trekId)
-                put("actorId", event.actorId)
-                put("actorName", event.actorName)
-                put("type", event.type)
-                put("timestamp", event.timestamp)
-                put("lastSeen", event.lastSeen)
-                put("latitude", event.latitude)
-                put("longitude", event.longitude)
-                put("resolved", if (event.resolved) 1 else 0)
+            return try {
+                val values = ContentValues().apply {
+                    put("eventId", event.eventId)
+                    put("trekId", event.trekId)
+                    put("actorId", event.actorId)
+                    put("actorName", event.actorName)
+                    put("type", event.type)
+                    put("timestamp", event.timestamp)
+                    put("lastSeen", event.lastSeen)
+                    put("latitude", event.latitude)
+                    put("longitude", event.longitude)
+                    put("resolved", if (event.resolved) 1 else 0)
+                }
+                writableDatabase.insertWithOnConflict(
+                    "member_events", null, values, SQLiteDatabase.CONFLICT_IGNORE
+                ) != -1L
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to insert member event: ${e.message}", e)
+                false
             }
-            return writableDatabase.insertWithOnConflict(
-                "member_events", null, values, SQLiteDatabase.CONFLICT_IGNORE
-            ) != -1L
         }
 
         override fun getEvent(eventId: String): MemberEventEntity? {
-            val cursor = readableDatabase.query(
-                "member_events", null, "eventId = ?", arrayOf(eventId), null, null, null
-            )
-            return cursor.use { if (it.moveToFirst()) cursorToEvent(it) else null }
+            return try {
+                val cursor = readableDatabase.query(
+                    "member_events", null, "eventId = ?", arrayOf(eventId), null, null, null
+                )
+                cursor.use { if (it.moveToFirst()) cursorToEvent(it) else null }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get event $eventId: ${e.message}", e)
+                null
+            }
         }
 
         override fun getAllEvents(): List<MemberEventEntity> = queryEvents(null, null)
@@ -1054,43 +1535,258 @@ class TrailMeshDatabase private constructor(context: Context) :
             queryEvents("trekId = ?", arrayOf(trekId))
 
         override fun getOpenDisconnectEvent(trekId: String, actorId: String): MemberEventEntity? {
-            val cursor = readableDatabase.query(
-                "member_events", null,
-                "trekId = ? AND actorId = ? AND type = 'DISCONNECTED' AND resolved = 0",
-                arrayOf(trekId, actorId), null, null, "timestamp DESC"
-            )
-            return cursor.use { if (it.moveToFirst()) cursorToEvent(it) else null }
+            return try {
+                val cursor = readableDatabase.query(
+                    "member_events", null,
+                    "trekId = ? AND actorId = ? AND type = 'DISCONNECTED' AND resolved = 0",
+                    arrayOf(trekId, actorId), null, null, "timestamp DESC"
+                )
+                cursor.use { if (it.moveToFirst()) cursorToEvent(it) else null }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get open disconnect event for $actorId: ${e.message}", e)
+                null
+            }
         }
 
         override fun resolveDisconnectEvents(trekId: String, actorId: String, timestamp: Long) {
-            val values = ContentValues().apply { put("resolved", 1) }
-            writableDatabase.update(
-                "member_events", values,
-                "trekId = ? AND actorId = ? AND type = 'DISCONNECTED' AND resolved = 0",
-                arrayOf(trekId, actorId)
-            )
+            try {
+                val values = ContentValues().apply { put("resolved", 1) }
+                writableDatabase.update(
+                    "member_events", values,
+                    "trekId = ? AND actorId = ? AND type = 'DISCONNECTED' AND resolved = 0",
+                    arrayOf(trekId, actorId)
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to resolve disconnect events for $actorId: ${e.message}", e)
+            }
         }
 
         private fun queryEvents(selection: String?, args: Array<String>?): List<MemberEventEntity> {
             val list = mutableListOf<MemberEventEntity>()
-            val cursor = readableDatabase.query(
-                "member_events", null, selection, args, null, null, "timestamp DESC"
-            )
-            cursor.use { while (it.moveToNext()) list.add(cursorToEvent(it)) }
+            try {
+                val cursor = readableDatabase.query(
+                    "member_events", null, selection, args, null, null, "timestamp DESC"
+                )
+                cursor.use {
+                    while (it.moveToNext()) {
+                        try {
+                            list.add(cursorToEvent(it))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Skipping corrupted member event row: ${e.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to query member events: ${e.message}", e)
+            }
             return list
         }
 
         private fun cursorToEvent(c: Cursor) = MemberEventEntity(
-            eventId = c.getString(c.getColumnIndexOrThrow("eventId")),
-            trekId = c.getString(c.getColumnIndexOrThrow("trekId")),
-            actorId = c.getString(c.getColumnIndexOrThrow("actorId")),
-            actorName = c.getString(c.getColumnIndexOrThrow("actorName")),
-            type = c.getString(c.getColumnIndexOrThrow("type")),
-            timestamp = c.getLong(c.getColumnIndexOrThrow("timestamp")),
-            lastSeen = if (c.isNull(c.getColumnIndexOrThrow("lastSeen"))) null else c.getLong(c.getColumnIndexOrThrow("lastSeen")),
-            latitude = if (c.isNull(c.getColumnIndexOrThrow("latitude"))) null else c.getDouble(c.getColumnIndexOrThrow("latitude")),
-            longitude = if (c.isNull(c.getColumnIndexOrThrow("longitude"))) null else c.getDouble(c.getColumnIndexOrThrow("longitude")),
-            resolved = c.getInt(c.getColumnIndexOrThrow("resolved")) == 1
+            eventId = c.getStringSafe("eventId"),
+            trekId = c.getStringSafe("trekId", "DEFAULT_TREK"),
+            actorId = c.getStringSafe("actorId"),
+            actorName = c.getStringSafe("actorName", "Hiker"),
+            type = c.getStringSafe("type", "DISCONNECTED"),
+            timestamp = c.getLongSafe("timestamp", System.currentTimeMillis()),
+            lastSeen = c.getLongOrNullSafe("lastSeen"),
+            latitude = c.getDoubleOrNullSafe("latitude"),
+            longitude = c.getDoubleOrNullSafe("longitude"),
+            resolved = c.getIntSafe("resolved", 0) == 1
+        )
+    }
+
+    val checkpointDao: CheckpointDao = object : CheckpointDao {
+        override fun insertOrUpdateCheckpoint(checkpoint: CheckpointEntity) {
+            try {
+                val values = ContentValues().apply {
+                    put("checkpointId", checkpoint.checkpointId)
+                    put("trekId", checkpoint.trekId)
+                    put("sequenceNumber", checkpoint.sequenceNumber)
+                    put("name", checkpoint.name)
+                    put("latitude", checkpoint.latitude)
+                    put("longitude", checkpoint.longitude)
+                    put("altitude", checkpoint.altitude)
+                    put("radiusMeters", checkpoint.radiusMeters)
+                    put("creatorId", checkpoint.creatorId)
+                    put("creatorName", checkpoint.creatorName)
+                    put("createdAt", checkpoint.createdAt)
+                }
+                writableDatabase.insertWithOnConflict("checkpoints", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to insert or update checkpoint ${checkpoint.checkpointId}: ${e.message}", e)
+            }
+        }
+
+        override fun getCheckpointsForTrek(trekId: String): List<CheckpointEntity> {
+            val list = mutableListOf<CheckpointEntity>()
+            try {
+                val cursor = readableDatabase.query(
+                    "checkpoints", null, "trekId = ?", arrayOf(trekId),
+                    null, null, "sequenceNumber ASC"
+                )
+                cursor.use {
+                    while (it.moveToNext()) {
+                        try {
+                            list.add(cursorToCheckpoint(it))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Skipping corrupted checkpoint row: ${e.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get checkpoints for trek $trekId: ${e.message}", e)
+            }
+            return list
+        }
+
+        override fun getCheckpointById(checkpointId: String): CheckpointEntity? {
+            return try {
+                val cursor = readableDatabase.query(
+                    "checkpoints", null, "checkpointId = ?", arrayOf(checkpointId),
+                    null, null, null
+                )
+                cursor.use { if (it.moveToFirst()) cursorToCheckpoint(it) else null }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get checkpoint $checkpointId: ${e.message}", e)
+                null
+            }
+        }
+
+        override fun deleteCheckpoint(checkpointId: String) {
+            try {
+                writableDatabase.delete("checkpoints", "checkpointId = ?", arrayOf(checkpointId))
+                writableDatabase.delete("checkpoint_checkins", "checkpointId = ?", arrayOf(checkpointId))
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to delete checkpoint $checkpointId: ${e.message}", e)
+            }
+        }
+
+        override fun deleteCheckpointsForTrek(trekId: String) {
+            try {
+                writableDatabase.delete("checkpoints", "trekId = ?", arrayOf(trekId))
+                writableDatabase.delete("checkpoint_checkins", "trekId = ?", arrayOf(trekId))
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to delete checkpoints for trek $trekId: ${e.message}", e)
+            }
+        }
+
+        override fun deleteAllCheckpoints() {
+            try {
+                writableDatabase.delete("checkpoints", null, null)
+                writableDatabase.delete("checkpoint_checkins", null, null)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to delete all checkpoints: ${e.message}", e)
+            }
+        }
+
+        override fun migrateCheckpointsToTrek(oldTrekId: String, newTrekId: String) {
+            try {
+                val values = ContentValues().apply { put("trekId", newTrekId) }
+                writableDatabase.update("checkpoints", values, "trekId = ?", arrayOf(oldTrekId))
+                writableDatabase.update("checkpoint_checkins", values, "trekId = ?", arrayOf(oldTrekId))
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to migrate checkpoints from $oldTrekId to $newTrekId: ${e.message}", e)
+            }
+        }
+
+        override fun insertCheckIn(checkIn: CheckpointCheckInEntity): Boolean {
+            return try {
+                val values = ContentValues().apply {
+                    put("checkpointId", checkIn.checkpointId)
+                    put("trekId", checkIn.trekId)
+                    put("hikerId", checkIn.hikerId)
+                    put("hikerName", checkIn.hikerName)
+                    put("checkedInAt", checkIn.checkedInAt)
+                }
+                val id = writableDatabase.insertWithOnConflict(
+                    "checkpoint_checkins", null, values, SQLiteDatabase.CONFLICT_IGNORE
+                )
+                id != -1L
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to insert checkin: ${e.message}", e)
+                false
+            }
+        }
+
+        override fun getCheckInsForCheckpoint(checkpointId: String): List<CheckpointCheckInEntity> {
+            val list = mutableListOf<CheckpointCheckInEntity>()
+            try {
+                val cursor = readableDatabase.query(
+                    "checkpoint_checkins", null, "checkpointId = ?", arrayOf(checkpointId),
+                    null, null, "checkedInAt ASC"
+                )
+                cursor.use {
+                    while (it.moveToNext()) {
+                        try {
+                            list.add(cursorToCheckIn(it))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Skipping corrupted check-in row: ${e.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get checkins for checkpoint $checkpointId: ${e.message}", e)
+            }
+            return list
+        }
+
+        override fun getCheckInsForTrek(trekId: String): List<CheckpointCheckInEntity> {
+            val list = mutableListOf<CheckpointCheckInEntity>()
+            try {
+                val cursor = readableDatabase.query(
+                    "checkpoint_checkins", null, "trekId = ?", arrayOf(trekId),
+                    null, null, "checkedInAt ASC"
+                )
+                cursor.use {
+                    while (it.moveToNext()) {
+                        try {
+                            list.add(cursorToCheckIn(it))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Skipping corrupted trek check-in row: ${e.message}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get checkins for trek $trekId: ${e.message}", e)
+            }
+            return list
+        }
+
+        override fun hasHikerCheckedIn(checkpointId: String, hikerId: String): Boolean {
+            return try {
+                val cursor = readableDatabase.query(
+                    "checkpoint_checkins", arrayOf("checkedInAt"),
+                    "checkpointId = ? AND hikerId = ?", arrayOf(checkpointId, hikerId),
+                    null, null, null
+                )
+                cursor.use { it.count > 0 }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to verify check-in for $hikerId at $checkpointId: ${e.message}", e)
+                false
+            }
+        }
+
+        private fun cursorToCheckpoint(c: Cursor) = CheckpointEntity(
+            checkpointId = c.getStringSafe("checkpointId"),
+            trekId = c.getStringSafe("trekId", "DEFAULT_TREK"),
+            sequenceNumber = c.getIntSafe("sequenceNumber", 0),
+            name = c.getStringSafe("name", "Checkpoint"),
+            latitude = c.getDoubleSafe("latitude", 0.0),
+            longitude = c.getDoubleSafe("longitude", 0.0),
+            altitude = c.getDoubleSafe("altitude", 0.0),
+            radiusMeters = c.getFloatOrNullSafe("radiusMeters") ?: 20.0f,
+            creatorId = c.getStringSafe("creatorId"),
+            creatorName = c.getStringSafe("creatorName", "Leader"),
+            createdAt = c.getLongSafe("createdAt", System.currentTimeMillis())
+        )
+
+        private fun cursorToCheckIn(c: Cursor) = CheckpointCheckInEntity(
+            checkpointId = c.getStringSafe("checkpointId"),
+            trekId = c.getStringSafe("trekId", "DEFAULT_TREK"),
+            hikerId = c.getStringSafe("hikerId"),
+            hikerName = c.getStringSafe("hikerName", "Hiker"),
+            checkedInAt = c.getLongSafe("checkedInAt", System.currentTimeMillis())
         )
     }
 }

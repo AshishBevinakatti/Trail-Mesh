@@ -15,12 +15,10 @@
     <uses-permission
         android:name="android.permission.BLUETOOTH_ADMIN"
         android:maxSdkVersion="30" />
-    <uses-permission
-        android:name="android.permission.ACCESS_FINE_LOCATION"
-        android:maxSdkVersion="30" />
-    <uses-permission
-        android:name="android.permission.ACCESS_COARSE_LOCATION"
-        android:maxSdkVersion="30" />
+    <!-- Android 11 and lower need location for BLE scanning. On Android 12+
+         it is only used by the optional "Share distance" feature. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <!-- Bluetooth permissions for Android 12+ (API 31+) -->
     <!-- neverForLocation strongly asserts BLE is used for peer networking, not geolocation -->
@@ -43,6 +41,12 @@
     <uses-feature
         android:name="android.hardware.camera"
         android:required="false" />
+
+    <!-- Saving chat photos to the public gallery on Android 8-9 only.
+         Android 10+ uses scoped MediaStore and needs no permission. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <!-- OTA updates from GitHub Releases -->
     <uses-permission android:name="android.permission.INTERNET" />

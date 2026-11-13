@@ -161,7 +161,7 @@ fun AppNavGraph(
                     )
                 },
                 onViewRouteToPeer = { peerId ->
-                    navController.navigate(Screen.RouteToFriend.route)
+                    navController.navigate(Screen.RouteToFriend.createRoute(peerId))
                 }
             )
         }
@@ -172,7 +172,7 @@ fun AppNavGraph(
                 viewModel = viewModel,
                 onBackClick = { navController.popBackStack() },
                 onNodeSelected = { peerId ->
-                    navController.navigate(Screen.RouteToFriend.route)
+                    navController.navigate(Screen.RouteToFriend.createRoute(peerId))
                 }
             )
         }
