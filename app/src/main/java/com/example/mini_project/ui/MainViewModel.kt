@@ -367,9 +367,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
 
     init {
-        bleManager = BleManager(
-            context = application,
-            onBeaconDiscovered = { beacon ->
+       bleManager = BleManager(
+       context = application,
+      batteryOptimizer = batteryOptimizer,
+       onBeaconDiscovered = { beacon ->
                 peerManager.onBeaconReceived(beacon, userPreferences.getActiveTrekId())
                 // A short beacon gap prunes the peer to DISCONNECTED even when
                 // its GATT link is still alive. When the beacon returns, restore
