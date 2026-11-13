@@ -369,6 +369,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         bleManager = BleManager(
             context = application,
+            batteryOptimizer = batteryOptimizer,
             onBeaconDiscovered = { beacon ->
                 peerManager.onBeaconReceived(beacon, userPreferences.getActiveTrekId())
                 // A short beacon gap prunes the peer to DISCONNECTED even when
