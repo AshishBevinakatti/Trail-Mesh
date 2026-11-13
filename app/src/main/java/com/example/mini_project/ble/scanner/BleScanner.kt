@@ -1,5 +1,5 @@
 package com.example.mini_project.ble.scanner
-
+import com.example.mini_project.resource.battery.BatteryOptimizer
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.le.BluetoothLeScanner
@@ -16,11 +16,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+
 class BleScanner(
     private val context: Context,
     private val bluetoothAdapter: BluetoothAdapter?,
+    private val batteryOptimizer: BatteryOptimizer,
     private val onBeaconDiscovered: (DiscoveredBeacon) -> Unit
-) {
+){
     companion object {
         private const val TAG = "BleScanner"
     }
