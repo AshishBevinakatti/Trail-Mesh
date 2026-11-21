@@ -744,14 +744,14 @@ fun TrekDashboardScreen(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Local Node (Ash (You))
+                        // Local Node
                         item {
                             MemberCardRow(
                                 name = "$localDisplayName (You)",
                                 roleSubtitle = if (activeTrekId != null) "Group Creator" else "Solo Trekker",
                                 statusText = "Online",
                                 statusColor = TrailMeshColors.StatusOnline,
-                                onClick = {},
+                                onClick = null,
                                 onChat = null,
                                 onRoute = null
                             )
@@ -1201,14 +1201,14 @@ private fun MemberCardRow(
     roleSubtitle: String,
     statusText: String,
     statusColor: Color,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)? = null,
     onChat: (() -> Unit)? = null,
     onRoute: (() -> Unit)? = null
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onClick() },
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
         shape = TrailMeshShapes.CardMedium,
         colors = CardDefaults.cardColors(containerColor = Color.White),
         border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))

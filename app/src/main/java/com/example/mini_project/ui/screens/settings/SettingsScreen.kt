@@ -76,6 +76,7 @@ import com.example.mini_project.data.preferences.AppTheme
 import com.example.mini_project.data.preferences.UserPreferences
 import com.example.mini_project.domain.model.Message
 import com.example.mini_project.domain.model.SosIncident
+import com.example.mini_project.resource.battery.PowerMode
 import com.example.mini_project.security.TrekInvites
 import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.components.TrailMeshTopBar
@@ -101,6 +102,8 @@ fun SettingsScreen(
     val isEncryptionEnabled by viewModel.userPreferences.encryptionEnabledFlow.collectAsState()
     val activeTrekId by viewModel.userPreferences.activeTrekIdFlow.collectAsState()
     val activeTrekName by viewModel.userPreferences.activeTrekNameFlow.collectAsState()
+    val batteryLevel by viewModel.batteryOptimizer.batteryLevel.collectAsState()
+    val powerMode by viewModel.batteryOptimizer.powerMode.collectAsState()
 
     val locationSharingEnabled by viewModel.userPreferences.locationSharingEnabledFlow.collectAsState()
     val locationStatus by viewModel.locationStatus.collectAsState()
@@ -201,9 +204,9 @@ fun SettingsScreen(
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        imageVector = if (isEncryptionEnabled) Icons.Default.Lock else Icons.Default.LockOpen,
+                        imageVector = if (isActiveTrekEncrypted) Icons.Default.Lock else Icons.Default.LockOpen,
                         contentDescription = null,
-                        tint = if (isEncryptionEnabled) TrailMeshColors.NatureGreenPrimary else TrailMeshColors.EmergencyRed,
+                        tint = if (isActiveTrekEncrypted) TrailMeshColors.NatureGreenPrimary else TrailMeshColors.EmergencyRed,
                         modifier = Modifier.size(24.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -233,7 +236,7 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (isEncryptionEnabled) "AES-128-GCM active" else "Plaintext fallback",
+                                text = if (isActiveTrekEncrypted) "AES-128-GCM active" else "Plaintext fallback",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -275,7 +278,7 @@ fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = if (isEncryptionEnabled) {
+                                text = if (isActiveTrekEncrypted) {
                                     "TEXT and SOS packets are AES-128-GCM encrypted and only revealed at destination."
                                 } else {
                                     "Encryption is disabled. Messages are transmitted in plaintext."
@@ -430,19 +433,36 @@ fun SettingsScreen(
 
     val deviceLocationEnabled = viewModel.isDeviceLocationEnabled()
 
-    fun getAppStorageBytes(): Long {
-    val appData = File(context.applicationInfo.dataDir)
-
-    return appData.walkTopDown()
-        .filter { it.isFile }
-        .sumOf { it.length() }
-}
-
-    val storageBytes by produceState(initialValue = 0L) {
-    value = withContext(Dispatchers.IO) {
-        getAppStorageBytes()
+    val storageBytes by produceState(initialValue = -1L) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                val appData = File(context.applicationInfo.dataDir)
+                appData.walkTopDown()
+                    .filter { it.isFile }
+                    .sumOf { it.length() }
+            } catch (_: Exception) {
+                -2L
+            }
+        }
     }
-}
+
+    val effectiveTrekId = activeTrekId ?: Message.GENERAL_TREK_ID
+    val activeCrypto = viewModel.cryptoForTrek(effectiveTrekId)
+    val isActiveTrekEncrypted = activeCrypto.isEncryptionEnabled
+    val batterySubtitle = buildString {
+        if (batteryLevel >= 0) {
+            append(batteryLevel).append("% • ")
+            append(
+                when (powerMode) {
+                    PowerMode.ACTIVE_HIKING -> "Active"
+                    PowerMode.LOW_POWER -> "Low power"
+                    PowerMode.EMERGENCY_SOS -> "Emergency SOS"
+                }
+            )
+        } else {
+            append("Not available")
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -626,8 +646,7 @@ fun SettingsScreen(
                     iconBg = TrailMeshColors.MintSoft,
                     iconTint = TrailMeshColors.NatureGreenPrimary,
                     title = "Battery Saver",
-                    subtitleValue = "Optimized",
-                    onClick = {}
+                    subtitleValue = batterySubtitle
                 )
             }
 
@@ -638,19 +657,22 @@ fun SettingsScreen(
                     iconBg = TrailMeshColors.CreamPrimary,
                     iconTint = TrailMeshColors.NatureGreenPrimary,
                     title = "Storage",
-                   subtitleValue = "${"%.1f".format(storageBytes / (1024.0 * 1024.0))} MB used",
-                    onClick = {}
+                    subtitleValue = when (storageBytes) {
+                        -1L -> "Calculating…"
+                        -2L -> "Not available"
+                        else -> if (storageBytes == 0L) "0 MB used" else "${"%.1f".format(storageBytes.toDouble() / (1024.0 * 1024.0))} MB used"
+                    }
                 )
             }
 
             // Item 6: Security
             item {
                 SettingsCardRow(
-                    icon = if (isEncryptionEnabled) Icons.Default.Lock else Icons.Default.LockOpen,
-                    iconBg = if (isEncryptionEnabled) TrailMeshColors.MintSoft else TrailMeshColors.EmergencyBg,
-                    iconTint = if (isEncryptionEnabled) TrailMeshColors.NatureGreenPrimary else TrailMeshColors.EmergencyRed,
+                    icon = if (isActiveTrekEncrypted) Icons.Default.Lock else Icons.Default.LockOpen,
+                    iconBg = if (isActiveTrekEncrypted) TrailMeshColors.MintSoft else TrailMeshColors.EmergencyBg,
+                    iconTint = if (isActiveTrekEncrypted) TrailMeshColors.NatureGreenPrimary else TrailMeshColors.EmergencyRed,
                     title = "Security",
-                    subtitleValue = if (isEncryptionEnabled) "AES-128-GCM" else "Disabled",
+                    subtitleValue = if (isActiveTrekEncrypted) "AES-128-GCM" else "Disabled",
                     onClick = { showSecurityDialog = true }
                 )
             }
