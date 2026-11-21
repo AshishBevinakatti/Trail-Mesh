@@ -86,6 +86,10 @@ fun HomeScreen(
     val isScanning by viewModel.isScanning.collectAsState()
     val isBluetoothEnabled by viewModel.isBluetoothEnabled.collectAsState()
     val conversations by viewModel.generalConversations.collectAsState()
+    val batteryLevel by viewModel.batteryOptimizer.batteryLevel.collectAsState()
+    val powerMode by viewModel.batteryOptimizer.powerMode.collectAsState()
+    val effectiveTrekId = activeTrekId ?: com.example.mini_project.domain.model.Message.GENERAL_TREK_ID
+    val isEncrypted = viewModel.cryptoForTrek(effectiveTrekId).isEncryptionEnabled
     val unreadCount = conversations.sumOf { it.unreadCount }
 
     val enableBtLauncher = rememberLauncherForActivityResult(
@@ -110,7 +114,7 @@ fun HomeScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-        // 1. Top Greeting Header Bar (Good Morning, Ash! + Settings gear)
+        // 1. Top Greeting Header Bar
         item {
             Row(
                 modifier = Modifier
@@ -385,7 +389,17 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Duty Cycle: Optimized",
+                            text = if (batteryLevel >= 0) {
+                                "Battery: $batteryLevel% • ${
+                                    when (powerMode) {
+                                        com.example.mini_project.resource.battery.PowerMode.ACTIVE_HIKING -> "Active"
+                                        com.example.mini_project.resource.battery.PowerMode.LOW_POWER -> "Low power"
+                                        com.example.mini_project.resource.battery.PowerMode.EMERGENCY_SOS -> "Emergency SOS"
+                                    }
+                                }"
+                            } else {
+                                "Battery: Not available"
+                            },
                             fontSize = 12.sp,
                             color = Color(0xFF5A7578)
                         )
@@ -400,7 +414,7 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "AES-128 GCM",
+                            text = if (isEncrypted) "AES-128-GCM" else "Encryption disabled",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = TrailMeshColors.TextDark

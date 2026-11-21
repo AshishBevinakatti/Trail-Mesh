@@ -19,7 +19,7 @@ class BatteryOptimizerUnitTest {
 
     @Test
     fun testDefaultPowerState() {
-        assertEquals(100, batteryOptimizer.batteryLevel.value)
+        assertEquals(-1, batteryOptimizer.batteryLevel.value)
         assertEquals(PowerMode.ACTIVE_HIKING, batteryOptimizer.powerMode.value)
         assertTrue(batteryOptimizer.isBulkTransferAllowed())
 

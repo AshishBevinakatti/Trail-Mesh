@@ -18,7 +18,6 @@ object TrekInvites {
     private const val MIN_KEY_LENGTH = 16
     private const val MAX_KEY_LENGTH = 128
     private const val MAX_TREK_ID_LENGTH = 12
-    private const val LEGACY_PLACEHOLDER = "INVITE"
 
     private val random = SecureRandom()
     private val trekIdPattern = Regex("^[A-Z0-9][A-Z0-9-]{2,11}$")
@@ -78,10 +77,10 @@ object TrekInvites {
     fun isValidKey(key: String): Boolean {
         val clean = key.trim()
         if (clean.length !in MIN_KEY_LENGTH..MAX_KEY_LENGTH) return false
-        if (clean.equals(LEGACY_PLACEHOLDER, ignoreCase = true)) return false
+        if (isLegacyPlaceholder(clean)) return false
         return clean.all { it.isLetterOrDigit() || it == '-' || it == '_' || it == '+' || it == '/' || it == '=' }
     }
 
     fun isLegacyPlaceholder(key: String?): Boolean =
-        key?.trim()?.equals(LEGACY_PLACEHOLDER, ignoreCase = true) == true
+        key?.trim()?.equals("INVITE", ignoreCase = true) == true
 }
