@@ -118,7 +118,7 @@ apksigner verify --print-certs trailmesh.apk
 ```
 Confirm the SHA-256 digest matches the installed application's signing identity:
 ```
-Signer #1 certificate SHA-256 digest: 5c94e65a732b3662c4c1c7165cd3130831aa95eeff92ceb7bbc1ffe52391acbd
+Signer #1 certificate SHA-256 digest: 8be6260d55f7badfad585a1d59909bd4b39321651d95472fccef051c5a4feafe
 ```
 
 > ⚠️ **CRITICAL:** If the signing certificate differs from the version currently installed on users' devices, Android will abort the in-place package update with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.

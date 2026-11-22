@@ -7,7 +7,48 @@ This document tracks all Over-The-Air (OTA) releases published to the public rel
 
 ## Published Releases
 
-### TrailMesh v1.8.2 (Current Latest Release)
+### TrailMesh v1.9.0 (Current Latest Release)
+
+| Attribute | Value |
+|:----------|:------|
+| **Release Tag** | `v1.9.0` |
+| **Release Name** | `TrailMesh 1.9.0` |
+| **Published Date** | 2026-11-22 |
+| **Package ID** | `com.example.mini_project` |
+| **Version Code** | `17` |
+| **Version Name** | `1.9.0` |
+| **Min SDK / Target SDK** | `26` / `37` |
+| **Public Release URL** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/tag/v1.9.0 |
+| **Private Release URL** | https://github.com/AshishBevinakatti/Mini-project/releases/tag/v1.9.0 |
+| **APK Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.9.0/trailmesh.apk |
+| **Metadata Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.9.0/update.json |
+| **Checksum Asset** | https://github.com/AshishBevinakatti/TrailMesh-Releases/releases/download/v1.9.0/trailmesh.apk.sha256 |
+| **APK SHA-256 Digest** | `bff4432deb910715a08b0aacebd579b088e185a7ce68461d31fb9ae9fc69a93f` |
+| **Signing Certificate SHA-256** | `8B:E6:26:0D:55:F7:BA:DF:AD:58:5A:1D:59:90:9B:D4:B3:93:21:65:1D:95:47:2F:CC:EF:05:1C:5A:4F:EA:FE` |
+| **Signing Note** | New Windows debug key; users on v1.8.2 and earlier must uninstall and reinstall |
+
+#### Published Metadata (`update.json`):
+```json
+{
+  "versionName": "1.9.0",
+  "versionCode": 17,
+  "apkFileName": "trailmesh.apk",
+  "releaseNotes": "- New App Theme settings: choose System Default, Light, or Dark (Forest)\n- New Security & Encryption panel: view encryption status, enable or disable end-to-end encryption, and manage or generate the General Trek key\n- Live battery level and power mode in Home and Settings instead of placeholder text\n- Real on-device storage usage in Settings instead of a hardcoded value\n- Battery-aware BLE scanning with adaptive scan and rest duty cycles for active, low-power, and Emergency SOS modes\n- Removed hardcoded placeholder data across the UI\n- Added defensive fallback when Android Keystore is unavailable\n- Added unit tests for theme and security settings\n- IMPORTANT: This build uses a new signing key. Uninstall the previous TrailMesh version before installing this update; in-place OTA installation is not possible from v1.8.2 and earlier\n- Preserved offline maps, trail checkpoints, BLE mesh routing, chats, images, Emergency SOS, and OTA updates",
+  "minimumSupportedVersionCode": 1,
+  "forceUpdate": false,
+  "apkSha256": "bff4432deb910715a08b0aacebd579b088e185a7ce68461d31fb9ae9fc69a93f"
+}
+```
+
+> ⚠️ **Signing key migration:** v1.9.0 is the first release signed with the new
+> Windows debug key. The original Linux debug keystore was lost when the Linux
+> installation was removed. Existing v1.8.2 and earlier installations must be
+> uninstalled before installing v1.9.0. Releases from v1.9.0 onward must keep using
+> this new key.
+
+---
+
+### TrailMesh v1.8.2
 
 | Attribute | Value |
 |:----------|:------|
@@ -464,17 +505,11 @@ This document tracks all Over-The-Air (OTA) releases published to the public rel
 
 ---
 
-## Development Status & Upcoming Release
+## Development Status
 
-- **Current HEAD Commit on `main`:** `ec1d4cf`
-- **Features Implemented:**
-  - Trek Management & Trek Dashboard
-  - Cryptographically isolated trek chats
-  - Real-time member presence & 60s disconnection alerts
-  - Intelligent 2-stage SOS escalation & multi-hop acknowledgements
-  - 24-byte random invite codes & Android Keystore integration
-- **Release Status:** Not yet tagged or published as an APK release.
-- **Next Target Version:** `v1.3.0` (Suggested `versionCode: 6`, `versionName: "1.3.0"`).
+- **Latest published release:** `v1.9.0` (`versionCode: 17`).
+- **Release Status:** Published to both the private source repository and the public distribution repository.
+- **Signing:** v1.9.0 and later use the new Windows debug key. Do not change the key without a migration plan.
 
 ---
 

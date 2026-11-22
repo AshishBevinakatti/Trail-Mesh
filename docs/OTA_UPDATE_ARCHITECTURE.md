@@ -220,17 +220,26 @@ Beyond checksum, the following are validated before the installer is opened:
 The signing certificate of the downloaded APK is compared against the
 certificate of the currently installed application using `PackageManager`.
 
-**Current signing certificate SHA-256** (debug key, as verified for v1.1.0–v1.2.2):
+**Current signing certificate SHA-256** (debug key, v1.9.0+):
+```
+8B:E6:26:0D:55:F7:BA:DF:AD:58:5A:1D:59:90:9B:D4:B3:93:21:65:1D:95:47:2F:CC:EF:05:1C:5A:4F:EA:FE
+```
+
+**Previous signing certificate SHA-256** (debug key, v1.1.0–v1.8.2):
 ```
 5C:94:E6:5A:73:2B:36:62:C4:C1:C7:16:5C:D3:13:08:31:AA:95:EE:FF:92:CE:B7:BB:C1:FF:E5:23:91:AC:BD
 ```
+
+> ⚠️ **Key migration in v1.9.0:** The original Linux debug keystore was lost when the
+> Linux installation was removed. v1.9.0 is signed with a new Windows debug key.
+> Existing users must uninstall the previous app before installing v1.9.0; OTA
+> verification will reject the new APK against the old certificate. All releases
+> from v1.9.0 onward must use the new key.
 
 > ⚠️ **Warning:** The current builds use the Android debug signing key.
 > This is acceptable for controlled testing but not for wide public distribution.
 > A dedicated production keystore must be created and used before any general
 > public release. All subsequent OTA updates must use that same key.
-> Changing the signing key without an explicit migration plan will break
-> in-place updates for all existing users.
 
 ---
 
