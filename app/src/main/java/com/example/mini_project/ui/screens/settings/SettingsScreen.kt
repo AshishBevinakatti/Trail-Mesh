@@ -113,6 +113,10 @@ fun SettingsScreen(
     var showThemeDialog by remember { mutableStateOf(false) }
     var showSecurityDialog by remember { mutableStateOf(false) }
 
+    val effectiveTrekId = activeTrekId ?: Message.GENERAL_TREK_ID
+    val activeCrypto = viewModel.cryptoForTrek(effectiveTrekId)
+    val isActiveTrekEncrypted = activeCrypto.isEncryptionEnabled
+
     val updateSubtitle = when (val current = updateState) {
         is UpdateUiState.Available -> "v${current.update.versionName} available"
         is UpdateUiState.Downloading -> "Downloading ${current.progress.percent}%"
@@ -191,7 +195,6 @@ fun SettingsScreen(
 
     // Security & Encryption Dialog
     if (showSecurityDialog) {
-        val effectiveTrekId = activeTrekId ?: Message.GENERAL_TREK_ID
         val isGeneral = Message.isGeneralTrek(effectiveTrekId)
         val initialKey = remember(effectiveTrekId, showSecurityDialog) {
             viewModel.userPreferences.getTrekPasskey(effectiveTrekId) ?: ""
@@ -446,9 +449,6 @@ fun SettingsScreen(
         }
     }
 
-    val effectiveTrekId = activeTrekId ?: Message.GENERAL_TREK_ID
-    val activeCrypto = viewModel.cryptoForTrek(effectiveTrekId)
-    val isActiveTrekEncrypted = activeCrypto.isEncryptionEnabled
     val batterySubtitle = buildString {
         if (batteryLevel >= 0) {
             append(batteryLevel).append("% • ")
