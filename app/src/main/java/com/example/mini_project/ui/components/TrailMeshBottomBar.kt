@@ -56,7 +56,7 @@ fun TrailMeshBottomBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(androidx.compose.material3.MaterialTheme.colorScheme.surface)
+            .background(Color.White)
             .padding(horizontal = 8.dp, vertical = 6.dp)
     ) {
         Row(
@@ -85,7 +85,7 @@ fun TrailMeshBottomBar(
                         Icon(
                             imageVector = tab.icon,
                             contentDescription = tab.title,
-                            tint = if (isSelected) TrailMeshColors.MintDarkText else androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (isSelected) TrailMeshColors.MintDarkText else TrailMeshColors.TextMuted,
                             modifier = Modifier.size(20.dp)
                         )
                         if (isSelected) {

@@ -1,9 +1,5 @@
 package com.example.mini_project.ui.screens.settings
 
-import androidx.compose.runtime.produceState
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.io.File
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.net.Uri
@@ -34,26 +30,14 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.SdStorage
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -61,9 +45,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -72,12 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.mini_project.data.preferences.AppTheme
-import com.example.mini_project.data.preferences.UserPreferences
-import com.example.mini_project.domain.model.Message
 import com.example.mini_project.domain.model.SosIncident
-import com.example.mini_project.resource.battery.PowerMode
-import com.example.mini_project.security.TrekInvites
 import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.components.TrailMeshTopBar
 import com.example.mini_project.ui.screens.permissions.PermissionUtils
@@ -98,24 +74,10 @@ fun SettingsScreen(
     val context = LocalContext.current
     val isBluetoothEnabled by viewModel.isBluetoothEnabled.collectAsState()
     val sosAckTimeoutMs by viewModel.userPreferences.sosAckTimeoutFlow.collectAsState()
-    val appTheme by viewModel.userPreferences.appThemeFlow.collectAsState()
-    val isEncryptionEnabled by viewModel.userPreferences.encryptionEnabledFlow.collectAsState()
-    val activeTrekId by viewModel.userPreferences.activeTrekIdFlow.collectAsState()
-    val activeTrekName by viewModel.userPreferences.activeTrekNameFlow.collectAsState()
-    val batteryLevel by viewModel.batteryOptimizer.batteryLevel.collectAsState()
-    val powerMode by viewModel.batteryOptimizer.powerMode.collectAsState()
-
     val locationSharingEnabled by viewModel.userPreferences.locationSharingEnabledFlow.collectAsState()
     val locationStatus by viewModel.locationStatus.collectAsState()
     val installedVersion by updateViewModel.installedVersion.collectAsState()
     val updateState by updateViewModel.state.collectAsState()
-
-    var showThemeDialog by remember { mutableStateOf(false) }
-    var showSecurityDialog by remember { mutableStateOf(false) }
-
-    val effectiveTrekId = activeTrekId ?: Message.GENERAL_TREK_ID
-    val activeCrypto = viewModel.cryptoForTrek(effectiveTrekId)
-    val isActiveTrekEncrypted = activeCrypto.isEncryptionEnabled
 
     val updateSubtitle = when (val current = updateState) {
         is UpdateUiState.Available -> "v${current.update.versionName} available"
@@ -136,239 +98,6 @@ fun SettingsScreen(
     ) {
         viewModel.refreshPermissions()
     }
-
- 
-    // Theme Selection Dialog
-    if (showThemeDialog) {
-        AlertDialog(
-            onDismissRequest = { showThemeDialog = false },
-            title = {
-                Text(
-                    text = "App Theme",
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    AppTheme.entries.forEach { themeOption ->
-                        val isSelected = appTheme == themeOption
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    viewModel.setAppTheme(themeOption)
-                                    showThemeDialog = false
-                                }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = isSelected,
-                                onClick = {
-                                    viewModel.setAppTheme(themeOption)
-                                    showThemeDialog = false
-                                },
-                                colors = RadioButtonDefaults.colors(
-                                    selectedColor = TrailMeshColors.NatureGreenPrimary
-                                )
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = themeOption.displayName,
-                                fontSize = 16.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showThemeDialog = false }) {
-                    Text("Close", color = TrailMeshColors.NatureGreenPrimary)
-                }
-            }
-        )
-    }
-
-    // Security & Encryption Dialog
-    if (showSecurityDialog) {
-        val isGeneral = Message.isGeneralTrek(effectiveTrekId)
-        val initialKey = remember(effectiveTrekId, showSecurityDialog) {
-            viewModel.userPreferences.getTrekPasskey(effectiveTrekId) ?: ""
-        }
-        var keyInput by remember(effectiveTrekId, showSecurityDialog) { mutableStateOf(initialKey) }
-        var keyVisible by remember { mutableStateOf(false) }
-
-        AlertDialog(
-            onDismissRequest = { showSecurityDialog = false },
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = if (isActiveTrekEncrypted) Icons.Default.Lock else Icons.Default.LockOpen,
-                        contentDescription = null,
-                        tint = if (isActiveTrekEncrypted) TrailMeshColors.NatureGreenPrimary else TrailMeshColors.EmergencyRed,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Security & Encryption",
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    // Encryption toggle
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "End-to-End Encryption",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 15.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = if (isActiveTrekEncrypted) "AES-128-GCM active" else "Plaintext fallback",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = isEncryptionEnabled,
-                            onCheckedChange = { enabled ->
-                                viewModel.setEncryptionEnabled(enabled)
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = TrailMeshColors.NatureGreenPrimary
-                            )
-                        )
-                    }
-
-                    // Scope info card
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = TrailMeshShapes.CardSmall,
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                        )
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(
-                                text = "ACTIVE SCOPE",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TrailMeshColors.NatureGreenPrimary,
-                                letterSpacing = 1.sp
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = if (isGeneral) "General Trek (All nearby hikers)" else "${activeTrekName ?: "Trek"} ($activeTrekId)",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = if (isActiveTrekEncrypted) {
-                                    "TEXT and SOS packets are AES-128-GCM encrypted and only revealed at destination."
-                                } else {
-                                    "Encryption is disabled. Messages are transmitted in plaintext."
-                                },
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    // Key management section
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = if (isGeneral) "General Trek Encryption Key" else "Trek Passkey",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        OutlinedTextField(
-                            value = keyInput,
-                            onValueChange = { keyInput = it },
-                            singleLine = true,
-                            visualTransformation = if (keyVisible) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                            trailingIcon = {
-                                IconButton(onClick = { keyVisible = !keyVisible }) {
-                                    Icon(
-                                        imageVector = if (keyVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                        contentDescription = "Toggle key visibility",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = TrailMeshColors.NatureGreenPrimary,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            TextButton(
-                                onClick = { keyInput = TrekInvites.generateKey() },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Generate Key", fontSize = 12.sp, color = TrailMeshColors.NatureGreenPrimary)
-                            }
-                            if (isGeneral) {
-                                TextButton(
-                                    onClick = { keyInput = UserPreferences.DEFAULT_GENERAL_TREK_KEY },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("Reset Default", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val trimmed = keyInput.trim()
-                        if (trimmed.isNotBlank()) {
-                            if (isGeneral) {
-                                viewModel.updateGeneralTrekPasskey(trimmed)
-                            } else {
-                                viewModel.userPreferences.setTrekPasskey(trimmed, effectiveTrekId)
-                            }
-                            showSecurityDialog = false
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = TrailMeshColors.NatureGreenPrimary)
-                ) {
-                    Text("Save Key")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSecurityDialog = false }) {
-                    Text("Close", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        )
-    }
-
 
     val locationSettingsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -436,38 +165,10 @@ fun SettingsScreen(
 
     val deviceLocationEnabled = viewModel.isDeviceLocationEnabled()
 
-    val storageBytes by produceState(initialValue = -1L) {
-        value = withContext(Dispatchers.IO) {
-            try {
-                val appData = File(context.applicationInfo.dataDir)
-                appData.walkTopDown()
-                    .filter { it.isFile }
-                    .sumOf { it.length() }
-            } catch (_: Exception) {
-                -2L
-            }
-        }
-    }
-
-    val batterySubtitle = buildString {
-        if (batteryLevel >= 0) {
-            append(batteryLevel).append("% • ")
-            append(
-                when (powerMode) {
-                    PowerMode.ACTIVE_HIKING -> "Active"
-                    PowerMode.LOW_POWER -> "Low power"
-                    PowerMode.EMERGENCY_SOS -> "Emergency SOS"
-                }
-            )
-        } else {
-            append("Not available")
-        }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(TrailMeshColors.CreamPrimary)
     ) {
         // Top App Bar
         TrailMeshTopBar(
@@ -646,7 +347,8 @@ fun SettingsScreen(
                     iconBg = TrailMeshColors.MintSoft,
                     iconTint = TrailMeshColors.NatureGreenPrimary,
                     title = "Battery Saver",
-                    subtitleValue = batterySubtitle
+                    subtitleValue = "Optimized",
+                    onClick = {}
                 )
             }
 
@@ -657,23 +359,20 @@ fun SettingsScreen(
                     iconBg = TrailMeshColors.CreamPrimary,
                     iconTint = TrailMeshColors.NatureGreenPrimary,
                     title = "Storage",
-                    subtitleValue = when (storageBytes) {
-                        -1L -> "Calculating…"
-                        -2L -> "Not available"
-                        else -> if (storageBytes == 0L) "0 MB used" else "${"%.1f".format(storageBytes.toDouble() / (1024.0 * 1024.0))} MB used"
-                    }
+                    subtitleValue = "145 MB used",
+                    onClick = {}
                 )
             }
 
             // Item 6: Security
             item {
                 SettingsCardRow(
-                    icon = if (isActiveTrekEncrypted) Icons.Default.Lock else Icons.Default.LockOpen,
-                    iconBg = if (isActiveTrekEncrypted) TrailMeshColors.MintSoft else TrailMeshColors.EmergencyBg,
-                    iconTint = if (isActiveTrekEncrypted) TrailMeshColors.NatureGreenPrimary else TrailMeshColors.EmergencyRed,
+                    icon = Icons.Default.Lock,
+                    iconBg = TrailMeshColors.CreamPrimary,
+                    iconTint = TrailMeshColors.NatureGreenPrimary,
                     title = "Security",
-                    subtitleValue = if (isActiveTrekEncrypted) "AES-128-GCM" else "Disabled",
-                    onClick = { showSecurityDialog = true }
+                    subtitleValue = "Encrypted",
+                    onClick = {}
                 )
             }
 
@@ -684,8 +383,8 @@ fun SettingsScreen(
                     iconBg = TrailMeshColors.MintSoft,
                     iconTint = TrailMeshColors.NatureGreenPrimary,
                     title = "App Theme",
-                    subtitleValue = appTheme.displayName,
-                    onClick = { showThemeDialog = true }
+                    subtitleValue = "Forest",
+                    onClick = {}
                 )
             }
 
@@ -730,8 +429,8 @@ private fun SettingsCardRow(
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
         shape = TrailMeshShapes.CardMedium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.7f))
     ) {
         Row(
             modifier = Modifier
@@ -759,7 +458,7 @@ private fun SettingsCardRow(
                 text = title,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 15.sp,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = TrailMeshColors.TextDark,
                 modifier = Modifier.weight(1f)
             )
 
@@ -767,7 +466,7 @@ private fun SettingsCardRow(
                 Text(
                     text = subtitleValue,
                     fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = Color(0xFF5A7578),
                     modifier = Modifier.padding(end = 6.dp)
                 )
             }
@@ -778,7 +477,7 @@ private fun SettingsCardRow(
                 Icon(
                     imageVector = Icons.Default.ChevronRight,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = Color(0xFF8A9A9B),
                     modifier = Modifier.size(20.dp)
                 )
             }

@@ -64,7 +64,7 @@ class BatteryOptimizer(private val context: Context? = null) {
         )
     }
 
-    private val _batteryLevel = MutableStateFlow(-1)
+    private val _batteryLevel = MutableStateFlow(100)
     val batteryLevel: StateFlow<Int> = _batteryLevel.asStateFlow()
 
     private val _powerMode = MutableStateFlow(PowerMode.ACTIVE_HIKING)

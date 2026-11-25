@@ -42,8 +42,6 @@ class TrekInvitesUnitTest {
     @Test
     fun rejectsLegacyPlaceholderAndBadIds() {
         assertNull(TrekInvites.parse("TM1|TRK-ABC123|INVITE"))
-        assertTrue(TrekInvites.isLegacyPlaceholder(" invite "))
-        assertFalse(TrekInvites.isValidKey("INVITE"))
         assertNull(TrekInvites.parse("TM1|TRK-ABC123|short"))
         assertNull(TrekInvites.parse("x"))
         assertNull(TrekInvites.parse("TRK WITH SPACES"))

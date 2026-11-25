@@ -1,6 +1,5 @@
 package com.example.mini_project.ble
 
-import com.example.mini_project.resource.battery.BatteryOptimizer
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
@@ -23,11 +22,10 @@ import kotlinx.coroutines.flow.asStateFlow
 
 class BleManager(
     private val context: Context,
-    private val batteryOptimizer: BatteryOptimizer,
     private val onBeaconDiscovered: (DiscoveredBeacon) -> Unit,
     private val onPacketReceived: (MeshPacket, BluetoothDevice) -> Unit,
     private val onPeerConnectionChanged: (String, Boolean) -> Unit
-){
+) {
     companion object {
         private const val TAG = "BleManager"
     }
@@ -40,12 +38,7 @@ class BleManager(
     val isBluetoothEnabled: StateFlow<Boolean> = _isBluetoothEnabled.asStateFlow()
 
     val advertiser = BleAdvertiser(context, bluetoothAdapter)
- val scanner = BleScanner(
-    context,
-    bluetoothAdapter,
-    batteryOptimizer,
-    onBeaconDiscovered
-)
+    val scanner = BleScanner(context, bluetoothAdapter, onBeaconDiscovered)
 
     val gattServer = GattServerManager(
         context = context,

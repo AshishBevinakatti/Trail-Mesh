@@ -5,26 +5,10 @@ import android.content.SharedPreferences
 import com.example.mini_project.domain.model.SosIncident
 import com.example.mini_project.security.TrekInvites
 import com.example.mini_project.security.TrekKeyStore
-import com.example.mini_project.domain.model.Message
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
-
-enum class AppTheme(val storageKey: String, val displayName: String) {
-    SYSTEM("system", "System Default"),
-    LIGHT("light", "Light"),
-    DARK("dark", "Dark (Forest)");
-
-    companion object {
-        fun fromStorage(value: String?): AppTheme = when (value?.lowercase()) {
-            "dark", "forest" -> DARK
-            "light" -> LIGHT
-            "system" -> SYSTEM
-            else -> SYSTEM
-        }
-    }
-}
 
 class UserPreferences(context: Context) {
 
@@ -46,14 +30,8 @@ class UserPreferences(context: Context) {
 
     private val _sosAckTimeoutFlow = MutableStateFlow(getSosAckTimeoutMs())
     val sosAckTimeoutFlow: StateFlow<Long> = _sosAckTimeoutFlow.asStateFlow()
-    private val _appThemeFlow = MutableStateFlow(getAppTheme())
-    val appThemeFlow: StateFlow<AppTheme> = _appThemeFlow.asStateFlow()
 
-    private val _encryptionEnabledFlow = MutableStateFlow(isEncryptionEnabled())
-    val encryptionEnabledFlow: StateFlow<Boolean> = _encryptionEnabledFlow.asStateFlow()
-
-    private val _locationSharingEnabledFlow =
-        MutableStateFlow(isLocationSharingEnabled())
+    private val _locationSharingEnabledFlow = MutableStateFlow(isLocationSharingEnabled())
     val locationSharingEnabledFlow: StateFlow<Boolean> =
         _locationSharingEnabledFlow.asStateFlow()
 
@@ -66,13 +44,7 @@ class UserPreferences(context: Context) {
         private const val KEY_IS_SOS_ACTIVE = "key_is_sos_active"
         private const val KEY_TREK_PASSKEY = "key_trek_passkey"
         private const val KEY_SOS_ACK_TIMEOUT = "key_sos_ack_timeout_ms"
-        private const val KEY_APP_THEME = "key_app_theme"
-        private const val KEY_SECURITY_ENCRYPTION_ENABLED =
-            "key_security_encryption_enabled"
         private const val KEY_LOCATION_SHARING = "key_location_sharing"
-
-        const val DEFAULT_GENERAL_TREK_KEY =
-            "TrailMesh-General-Default-Passkey-2026"
     }
 
     fun getNodeId(): String {
@@ -161,20 +133,9 @@ class UserPreferences(context: Context) {
     fun getTrekPasskey(): String? = getTrekPasskey(getActiveTrekId())
 
     fun getTrekPasskey(trekId: String?): String? {
-        val id = if (trekId.isNullOrBlank() || Message.isGeneralTrek(trekId)) {
-            Message.GENERAL_TREK_ID
-        } else {
-            trekId.trim()
-        }
-        val stored = trekKeys.getTrekKey(id)
-        if (!stored.isNullOrBlank()) {
-            return stored
-        }
-        // General Trek encryption keys are guaranteed to be present so encryption never fails silently
-        if (id == Message.GENERAL_TREK_ID) {
-            val key = DEFAULT_GENERAL_TREK_KEY
-            trekKeys.putTrekKey(id, key)
-            return key
+        val id = trekId?.trim()?.takeIf { it.isNotBlank() }
+        if (id != null) {
+            trekKeys.getTrekKey(id)?.let { return it }
         }
         return migrateLegacyPasskey(id)
     }
@@ -184,10 +145,10 @@ class UserPreferences(context: Context) {
     }
 
     fun setTrekPasskey(passkey: String?, trekId: String?) {
-        val id = if (trekId.isNullOrBlank() || Message.isGeneralTrek(trekId)) {
-            Message.GENERAL_TREK_ID
-        } else {
-            trekId.trim()
+        val id = trekId?.trim()?.takeIf { it.isNotBlank() }
+        if (id == null) {
+            prefs.edit().remove(KEY_TREK_PASSKEY).apply()
+            return
         }
         if (passkey.isNullOrBlank() || TrekInvites.isLegacyPlaceholder(passkey)) {
             trekKeys.removeTrekKey(id)
@@ -198,14 +159,10 @@ class UserPreferences(context: Context) {
         prefs.edit().remove(KEY_TREK_PASSKEY).apply()
     }
 
-    fun hasTrekKey(trekId: String): Boolean {
-        val id = if (Message.isGeneralTrek(trekId)) Message.GENERAL_TREK_ID else trekId.trim()
-        return trekKeys.hasTrekKey(id)
-    }
+    fun hasTrekKey(trekId: String): Boolean = trekKeys.hasTrekKey(trekId)
 
     fun clearTrekKey(trekId: String) {
-        val id = if (Message.isGeneralTrek(trekId)) Message.GENERAL_TREK_ID else trekId.trim()
-        trekKeys.removeTrekKey(id)
+        trekKeys.removeTrekKey(trekId)
     }
 
     /** One-time migration of the legacy plaintext key to Keystore storage. */
@@ -215,33 +172,10 @@ class UserPreferences(context: Context) {
             prefs.edit().remove(KEY_TREK_PASSKEY).apply()
             return null
         }
-        val targetId = if (trekId.isNullOrBlank() || Message.isGeneralTrek(trekId)) {
-            Message.GENERAL_TREK_ID
-        } else {
-            trekId.trim()
-        }
-        trekKeys.putTrekKey(targetId, legacy)
+        if (trekId == null) return legacy
+        trekKeys.putTrekKey(trekId, legacy)
         prefs.edit().remove(KEY_TREK_PASSKEY).apply()
         return legacy
-    }
-
-    fun getAppTheme(): AppTheme {
-        val value = prefs.getString(KEY_APP_THEME, AppTheme.SYSTEM.storageKey)
-        return AppTheme.fromStorage(value)
-    }
-
-    fun setAppTheme(theme: AppTheme) {
-        prefs.edit().putString(KEY_APP_THEME, theme.storageKey).apply()
-        _appThemeFlow.value = theme
-    }
-
-    fun isEncryptionEnabled(): Boolean {
-        return prefs.getBoolean(KEY_SECURITY_ENCRYPTION_ENABLED, true)
-    }
-
-    fun setEncryptionEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_SECURITY_ENCRYPTION_ENABLED, enabled).apply()
-        _encryptionEnabledFlow.value = enabled
     }
 
     fun isLocationSharingEnabled(): Boolean =
@@ -259,7 +193,6 @@ class UserPreferences(context: Context) {
         }
         _locationSharingEnabledFlow.value = enabled
     }
-    
 
     fun isSosActive(): Boolean {
         return try {

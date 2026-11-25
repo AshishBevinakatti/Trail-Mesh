@@ -56,14 +56,8 @@ TrailMesh is partitioned into two distinct GitHub repositories with strictly sep
 
 - Every OTA update is installed as an **in-place update** over the existing application package (`com.example.mini_project`).
 - Android enforces that the digital signature of an update APK **must exactly match** the certificate of the installed APK.
-- **Current Signing Certificate Fingerprint (Debug Key, v1.9.0+):**
-  `8B:E6:26:0D:55:F7:BA:DF:AD:58:5A:1D:59:90:9B:D4:B3:93:21:65:1D:95:47:2F:CC:EF:05:1C:5A:4F:EA:FE`
-- **Historical Fingerprint (Debug Key, v1.1.0–v1.8.2):**
+- **Current Signing Certificate Fingerprint (Debug Key):**
   `5C:94:E6:5A:73:2B:36:62:C4:C1:C7:16:5C:D3:13:08:31:AA:95:EE:FF:92:CE:B7:BB:C1:FF:E5:23:91:AC:BD`
-- **v1.9.0 Key Migration:** The original Linux debug keystore was lost when the Linux
-  installation was removed. v1.9.0 is signed with a new Windows debug key, so users on
-  v1.8.2 and earlier must uninstall and reinstall. All releases from v1.9.0 onward must
-  use the new key stored outside Git (`D:\personal work\TrailMesh\keystores\debug.keystore`).
 - **Rule:** Never regenerate, replace, or alter the signing key without a formal key-migration strategy. Changing the key causes Android to abort installation with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.
 - **Production Note:** If transitioning to a production release key, all installed devices must be migrated simultaneously or reinstalled cleanly. Never commit `.jks` or `.keystore` files or passwords to either repository.
 
