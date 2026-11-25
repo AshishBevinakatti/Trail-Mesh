@@ -90,34 +90,26 @@ class TrekKeyStore(context: Context) {
         trekId.trim().uppercase(java.util.Locale.ROOT)
 
     private fun masterKey(): SecretKey {
-        return try {
-            val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            (keyStore.getEntry(MASTER_ALIAS, null) as? KeyStore.SecretKeyEntry)
-                ?.secretKey
-                ?: run {
-                    val generator = KeyGenerator.getInstance(
-                        KeyProperties.KEY_ALGORITHM_AES,
-                        "AndroidKeyStore"
-                    )
-                    generator.init(
-                        KeyGenParameterSpec.Builder(
-                            MASTER_ALIAS,
-                            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-                        )
-                            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                            .setKeySize(256)
-                            .setUserAuthenticationRequired(false)
-                            .build()
-                    )
-                    generator.generateKey()
-                }
-        } catch (e: Exception) {
-            // Defensive fallback when AndroidKeyStore is unavailable (such as local JVM unit tests)
-            javax.crypto.spec.SecretKeySpec(
-                "trailmesh_master_key_v1_fallback!!".toByteArray(Charsets.UTF_8).copyOf(32),
-                "AES"
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (keyStore.getEntry(MASTER_ALIAS, null) as? KeyStore.SecretKeyEntry)
+            ?.secretKey
+            ?.let { return it }
+
+        val generator = KeyGenerator.getInstance(
+            KeyProperties.KEY_ALGORITHM_AES,
+            "AndroidKeyStore"
+        )
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                MASTER_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
             )
-        }
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .setUserAuthenticationRequired(false)
+                .build()
+        )
+        return generator.generateKey()
     }
 }

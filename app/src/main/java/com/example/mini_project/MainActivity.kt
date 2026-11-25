@@ -43,14 +43,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         hideSystemBars()
         setContent {
-            val appTheme by viewModel.userPreferences.appThemeFlow.collectAsState()
-            val isSystemDark = androidx.compose.foundation.isSystemInDarkTheme()
-            val darkTheme = when (appTheme) {
-                com.example.mini_project.data.preferences.AppTheme.LIGHT -> false
-                com.example.mini_project.data.preferences.AppTheme.DARK -> true
-                com.example.mini_project.data.preferences.AppTheme.SYSTEM -> isSystemDark
-            }
-            TrailMeshTheme(darkTheme = darkTheme) {
+            TrailMeshTheme(darkTheme = false) {
                 MainAppScreen(
                     viewModel = viewModel,
                     updateViewModel = updateViewModel
@@ -153,8 +146,8 @@ fun MainAppScreen(
         Scaffold(
             modifier = Modifier
                 .fillMaxSize()
-                .background(androidx.compose.material3.MaterialTheme.colorScheme.background),
-            containerColor = androidx.compose.material3.MaterialTheme.colorScheme.background,
+                .background(TrailMeshColors.BackgroundPrimary),
+            containerColor = TrailMeshColors.BackgroundPrimary,
             bottomBar = {
                 if (isBottomBarVisible) {
                     TrailMeshBottomBar(

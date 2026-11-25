@@ -46,9 +46,9 @@ fun TrailMeshTopBar(
 ) {
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface,
-            titleContentColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-            navigationIconContentColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+            containerColor = Color.White,
+            titleContentColor = TrailMeshColors.TextDark,
+            navigationIconContentColor = TrailMeshColors.TextDark
         ),
         navigationIcon = {
             if (onBackClick != null) {
@@ -56,7 +56,7 @@ fun TrailMeshTopBar(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
-                        tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+                        tint = TrailMeshColors.TextDark
                     )
                 }
             } else {
@@ -71,13 +71,13 @@ fun TrailMeshTopBar(
                     text = title,
                     fontWeight = FontWeight.Bold,
                     fontSize = 18.sp,
-                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+                    color = TrailMeshColors.TextDark
                 )
                 if (subtitle != null) {
                     Text(
                         text = subtitle,
                         fontSize = 11.sp,
-                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = Color(0xFF5A7578),
                         letterSpacing = 0.5.sp
                     )
                 }
