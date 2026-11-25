@@ -1,5 +1,6 @@
 package com.example.mini_project.ui.screens.settings
 
+import java.io.File
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.net.Uri
@@ -164,6 +165,14 @@ fun SettingsScreen(
     }
 
     val deviceLocationEnabled = viewModel.isDeviceLocationEnabled()
+
+    fun getAppStorageBytes(): Long {
+    val appData = File(context.applicationInfo.dataDir)
+
+    return appData.walkTopDown()
+        .filter { it.isFile }
+        .sumOf { it.length() }
+}
 
     Column(
         modifier = Modifier
