@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.mini_project.ble.BleManager
 import com.example.mini_project.ble.advertiser.BeaconPayload
 import com.example.mini_project.ble.protocol.MeshPacket
+import com.example.mini_project.ble.service.TrailMeshService
 import com.example.mini_project.data.database.TrailMeshDatabase
 import com.example.mini_project.data.preferences.UserPreferences
 import com.example.mini_project.data.repository.CheckpointRepository
@@ -404,6 +405,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 _activeConnectionsCount.value = peerManager.getConnectedPeers().size
+                TrailMeshService.updateState(
+                    getApplication(),
+                    userPreferences.isSosActive(),
+                    _activeConnectionsCount.value
+                )
                 if (connected) {
                     if (::storeAndForwardEngine.isInitialized) {
                         storeAndForwardEngine.triggerImmediateCheck()
@@ -418,6 +424,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isAdvertising = bleManager.isAdvertising
         isScanning = bleManager.isScanning
         isBluetoothEnabled = bleManager.isBluetoothEnabled
+
+        TrailMeshService.onStopRequested = {
+            bleManager.stopMeshServices()
+            classicImageTransport.stop()
+        }
+        viewModelScope.launch {
+            isBluetoothEnabled.collect { enabled ->
+                if (!enabled) {
+                    TrailMeshService.stop(getApplication())
+                }
+            }
+        }
 
         // Bluetooth Classic RFCOMM is used only for direct photo transfers.
         // Text, SOS, discovery and multi-hop relay stay on the BLE mesh.
@@ -440,8 +458,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Only user-visible messages belong in the chat table. Control
             // packets (PEER_INFO, PEER_LOCATION, ...) must not trigger a full
             // SQLite read on every gossip round.
-            if (message.type == MessageType.TEXT || message.type == MessageType.SOS) {
-                _messages.value = messageRepository.getAllMessages()
+            when (message.type) {
+                MessageType.TEXT -> {
+                    _messages.update { current ->
+                        if (current.any { it.messageId == message.messageId }) current
+                        else current + message
+                    }
+                    notifyIncomingChat(message)
+                }
+
+                MessageType.SOS -> {
+                    val senderId = message.senderId.trim()
+                    val senderName = peerManager.getPeer(senderId)?.displayName
+                        ?: message.senderName
+                    val alert = sosManager.handleDecryptedSos(
+                        packetMessageId = message.messageId,
+                        senderId = senderId,
+                        trekId = message.trekId.trim(),
+                        payloadStr = message.payload,
+                        senderDisplayName = senderName
+                    )
+                    val cleanSos = message.copy(
+                        messageId = alert.alertId,
+                        senderId = senderId,
+                        senderName = senderName,
+                        payload = alert.messageText
+                    )
+                    val isRepeat = SosManager.parseSosRef(message.payload).first != null
+                    if (isRepeat && messageRepository.getMessage(cleanSos.messageId) == null) {
+                        messageRepository.saveMessage(cleanSos)
+                    }
+                    _messages.update { current ->
+                        if (current.any { it.messageId == cleanSos.messageId }) current
+                        else current + cleanSos
+                    }
+                    recordIncomingSosIncident(
+                        sosId = alert.alertId,
+                        trekId = message.trekId.trim(),
+                        senderId = senderId,
+                        senderName = senderName,
+                        messageText = alert.messageText,
+                        createdAt = System.currentTimeMillis(),
+                        resolved = alert.isResolved
+                    )
+                    TrailMeshService.updateState(
+                        getApplication(),
+                        userPreferences.isSosActive() || sosManager.getActiveUnresolvedAlerts().isNotEmpty(),
+                        _activeConnectionsCount.value
+                    )
+                }
+
+                else -> Unit
             }
         }
         // A status write can come from several places: the forwarder (ACKs),
@@ -1128,7 +1195,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             activeTrekId == "DEFAULT_TREK"
         if (!matches) return
 
-        val raw = cryptoForTrek(packetTrekId).decrypt(packet.payload) ?: packet.payload
+        val raw = cryptoForTrek(packetTrekId).decrypt(packet.payload) ?: return
         val checkpoint = CheckpointProtocol.decodeCheckpoint(raw) ?: return
         if (::checkpointManager.isInitialized) {
             val normalizedCp = if (activeTrekId != "DEFAULT_TREK" && checkpoint.trekId == "DEFAULT_TREK") {
@@ -1149,7 +1216,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             activeTrekId == "DEFAULT_TREK"
         if (!matches) return
 
-        val raw = cryptoForTrek(packetTrekId).decrypt(packet.payload) ?: packet.payload
+        val raw = cryptoForTrek(packetTrekId).decrypt(packet.payload) ?: return
         val checkIn = CheckpointProtocol.decodeCheckIn(raw) ?: return
         if (::checkpointManager.isInitialized) {
             val normalizedCi = if (activeTrekId != "DEFAULT_TREK" && checkIn.trekId == "DEFAULT_TREK") {
@@ -1233,6 +1300,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             startMeshRadio()
         } else if (!granted) {
             classicImageTransport.stop()
+            bleManager.stopMeshServices()
+            TrailMeshService.stop(getApplication())
         }
     }
 
@@ -1245,7 +1314,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             batteryLevel = batteryOptimizer.batteryLevel.value,
             displayName = userPreferences.getDisplayName()
         )
-        bleManager.startMeshServices(payload)
+        val started = bleManager.startMeshServices(payload)
+        if (started) {
+            TrailMeshService.start(
+                getApplication(),
+                sosActive = userPreferences.isSosActive(),
+                connectedCount = _activeConnectionsCount.value
+            )
+        }
         // Classic photo listener runs alongside BLE; text/SOS/relay remain BLE.
         classicImageTransport.start()
     }
@@ -1260,6 +1336,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             displayName = userPreferences.getDisplayName()
         )
         bleManager.updateBeaconPayload(payload)
+        TrailMeshService.updateState(
+            getApplication(),
+            sosActive = userPreferences.isSosActive() || sosManager.getActiveUnresolvedAlerts().isNotEmpty(),
+            connectedCount = _activeConnectionsCount.value
+        )
     }
 
     fun setDisplayName(name: String) {
@@ -2786,68 +2867,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (result == ForwardingResult.DELIVERED_LOCALLY) {
             when (packet.header.type) {
-                MessageType.SOS -> {
-                    val senderId = packet.header.sourceId.trim()
-                    val senderName = peerManager.getPeer(senderId)?.displayName
-                        ?: "Node-$senderId"
-                    val alert = sosManager.handleIncomingSosPacket(packet, senderName)
-                    val decrypted = cryptoForTrek(packet.header.trekId)
-                        .decrypt(packet.payload) ?: packet.payload
-                    val payloadText = String(decrypted, Charsets.UTF_8)
-                    val incomingSos = Message(
-                        messageId = packet.header.messageId.toString(),
-                        senderId = senderId,
-                        senderName = senderName,
-                        destinationId = packet.header.destinationId.trim(),
-                        trekId = packet.header.trekId.trim(),
-                        type = MessageType.SOS,
-                        payload = payloadText,
-                        priority = PacketPriority.HIGH,
-                        ttl = packet.header.ttl.toInt(),
-                        status = MessageStatus.DELIVERED,
-                        hopCount = (Message.DEFAULT_TTL - packet.header.ttl.toInt()).coerceAtLeast(0),
-                        isOutgoing = false
-                    )
-                    messageRepository.saveMessage(incomingSos)
-                    _messages.update { current ->
-                        if (current.any { it.messageId == incomingSos.messageId }) current
-                        else current + incomingSos
-                    }
-                    recordIncomingSosIncident(
-                        sosId = packet.header.messageId.toString(),
-                        trekId = packet.header.trekId.trim(),
-                        senderId = senderId,
-                        senderName = senderName,
-                        messageText = payloadText,
-                        createdAt = System.currentTimeMillis(),
-                        resolved = alert?.isResolved == true ||
-                            payloadText.startsWith(SosManager.RESOLVED_PREFIX)
-                    )
-                }
-
-                MessageType.TEXT -> {
-                    val decryptedBytes = cryptoForTrek(packet.header.trekId)
-                        .decrypt(packet.payload) ?: packet.payload
-                    val text = String(decryptedBytes, Charsets.UTF_8)
-                    val incomingMsg = Message(
-                        messageId = packet.header.messageId.toString(),
-                        senderId = packet.header.sourceId.trim(),
-                        senderName = peerManager.getPeer(packet.header.sourceId.trim())?.displayName
-                            ?: "Node-${packet.header.sourceId.trim()}",
-                        destinationId = packet.header.destinationId.trim(),
-                        trekId = packet.header.trekId.trim(),
-                        type = MessageType.TEXT,
-                        payload = text,
-                        priority = packet.header.priority,
-                        ttl = packet.header.ttl.toInt(),
-                        status = MessageStatus.DELIVERED,
-                        hopCount = (Message.DEFAULT_TTL - packet.header.ttl.toInt()).coerceAtLeast(0),
-                        isOutgoing = false
-                    )
-                    messageRepository.saveMessage(incomingMsg)
-                    _messages.value = messageRepository.getAllMessages()
-                    // Announce the chat unless the user is already viewing it.
-                    notifyIncomingChat(incomingMsg)
+                MessageType.SOS, MessageType.TEXT -> {
+                    // Handled once via messageForwarder.onMessageDeliveredLocally
+                    // using the verified decrypted payload (no double save or ciphertext fallback).
+                    Unit
                 }
 
                 MessageType.IMAGE_START -> {
@@ -3490,6 +3513,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sosManager.clear()
         storeAndForwardEngine.stop()
         classicImageTransport.stop()
+        TrailMeshService.onStopRequested = null
+        TrailMeshService.stop(getApplication())
         bleManager.cleanup()
         peerManager.destroy()
     }

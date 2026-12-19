@@ -15,6 +15,7 @@ import com.example.mini_project.mesh.forwarding.StoreAndForwardEngine
 import com.example.mini_project.mesh.forwarding.ackTargetOrder
 import com.example.mini_project.mesh.peer.PeerManager
 import com.example.mini_project.mesh.topology.TopologyGraph
+import com.example.mini_project.security.CryptoManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -479,6 +480,141 @@ class ChatDeliveryReliabilityTest {
             true,
             broadcast.isBroadcast
         )
+    }
+
+    @Test
+    fun unicastDecryptFailureDropsWithoutSaveOrAck() {
+        val senderCrypto = CryptoManager("CORRECT_KEY")
+        val receiverCrypto = CryptoManager("WRONG_KEY")
+        forwarder.cryptoProviderForTrek = { receiverCrypto }
+
+        var deliveredCount = 0
+        val dispatched = mutableListOf<MeshPacket>()
+        forwarder.onMessageDeliveredLocally = { deliveredCount++ }
+        forwarder.packetDispatcher = { _, pkt, done ->
+            dispatched.add(pkt)
+            done(true)
+        }
+
+        val packetId = UUID.randomUUID()
+        val encrypted = senderCrypto.encrypt("secret message".toByteArray(StandardCharsets.UTF_8))
+        val packet = MeshPacket.create(
+            type = MessageType.TEXT,
+            messageId = packetId,
+            sourceId = "TM-SENDER",
+            destinationId = LOCAL,
+            trekId = TREK,
+            ttl = 5,
+            priority = PacketPriority.MEDIUM,
+            payload = encrypted
+        )
+
+        val result = forwarder.processIncomingPacket(packet, "AA:BB:CC:DD:EE:01")
+        assertEquals(ForwardingResult.DECRYPTION_FAILED, result)
+        assertNull(repository.getMessage(packetId.toString()))
+        assertEquals(0, deliveredCount)
+        assertEquals(0, dispatched.size)
+    }
+
+    @Test
+    fun broadcastDecryptFailureSkipsLocalDeliveryButStillFloodsOpaquePacket() {
+        val senderCrypto = CryptoManager("CORRECT_KEY")
+        val receiverCrypto = CryptoManager("WRONG_KEY")
+        forwarder.cryptoProviderForTrek = { receiverCrypto }
+        addPeer("TM-OTHER", "AA:BB:CC:DD:EE:09")
+        peerManager.updatePeerConnectionState("TM-OTHER", com.example.mini_project.domain.model.ConnectionState.CONNECTED)
+
+        var deliveredCount = 0
+        val flooded = mutableListOf<Pair<String?, MeshPacket>>()
+        forwarder.onMessageDeliveredLocally = { deliveredCount++ }
+        forwarder.packetDispatcher = { addr, pkt, done ->
+            flooded.add(addr to pkt)
+            done(true)
+        }
+
+        val packetId = UUID.randomUUID()
+        val encrypted = senderCrypto.encrypt("group secret".toByteArray(StandardCharsets.UTF_8))
+        val packet = MeshPacket.create(
+            type = MessageType.TEXT,
+            messageId = packetId,
+            sourceId = "TM-SENDER",
+            destinationId = Message.BROADCAST_DESTINATION,
+            trekId = TREK,
+            ttl = 5,
+            priority = PacketPriority.MEDIUM,
+            payload = encrypted
+        )
+
+        val result = forwarder.processIncomingPacket(packet, "AA:BB:CC:DD:EE:01")
+        assertEquals(ForwardingResult.DECRYPTION_FAILED, result)
+        assertNull(repository.getMessage(packetId.toString()))
+        assertEquals(0, deliveredCount)
+        assertEquals(1, flooded.size)
+        assertEquals("AA:BB:CC:DD:EE:09", flooded.first().first)
+        assertEquals(4.toByte(), flooded.first().second.header.ttl)
+    }
+
+    @Test
+    fun duplicateEndToEndAckIsSuppressedOnRelay() {
+        graph.addEdge(LOCAL, "TM-RELAY")
+        graph.addEdge("TM-RELAY", "TM-SENDER")
+        addPeer("TM-RELAY", "AA:BB:CC:DD:EE:01")
+
+        var dispatchCount = 0
+        forwarder.packetDispatcher = { _, _, done ->
+            dispatchCount++
+            done(true)
+        }
+
+        val ackPacket = deliveryAck(UUID.randomUUID().toString(), destination = "TM-SENDER")
+        assertEquals(ForwardingResult.RELAYED, forwarder.processIncomingPacket(ackPacket, "AA:BB:CC:DD:EE:02"))
+        assertEquals(ForwardingResult.DUPLICATE, forwarder.processIncomingPacket(ackPacket, "AA:BB:CC:DD:EE:03"))
+        assertEquals(1, dispatchCount)
+    }
+
+    @Test
+    fun relayQueueStoresMultipleImageChunksSharingTransferId() {
+        val transferId = UUID.randomUUID()
+        for (seq in 0..2) {
+            val chunk = MeshPacket.create(
+                type = MessageType.IMAGE_CHUNK,
+                messageId = transferId,
+                sourceId = "TM-SRC",
+                destinationId = "TM-DEST",
+                trekId = TREK,
+                ttl = 5,
+                priority = PacketPriority.LOW,
+                sequenceNumber = seq,
+                totalChunks = 3,
+                payload = byteArrayOf(seq.toByte(), 1, 2, 3)
+            )
+            forwarder.bufferRelayPacket(chunk, "AA:BB:CC:DD:EE:01")
+        }
+        assertEquals(3, forwarder.relayQueueSize)
+    }
+
+    @Test
+    fun failedRelayFlushPreservesOriginalReceivedAtAndExpires() {
+        graph.addEdge(LOCAL, "TM-NEXT")
+        addPeer("TM-NEXT", "AA:BB:CC:DD:EE:05")
+
+        val packet = MeshPacket.create(
+            type = MessageType.TEXT,
+            messageId = UUID.randomUUID(),
+            sourceId = "TM-SRC",
+            destinationId = "TM-NEXT",
+            trekId = TREK,
+            ttl = 5,
+            priority = PacketPriority.MEDIUM,
+            payload = "retry me".toByteArray(StandardCharsets.UTF_8)
+        )
+        val oldReceivedAt = System.currentTimeMillis() - MessageForwarder.RELAY_QUEUE_TTL_MS - 1_000L
+        forwarder.bufferRelayPacket(packet, "AA:BB:CC:DD:EE:01", receivedAt = oldReceivedAt)
+        forwarder.packetDispatcher = { _, _, done -> done(false) }
+
+        // Even if flushed with a synthetic earlier `now`, failure callback checks real age and drops expired packet.
+        forwarder.flushRelayQueue(now = oldReceivedAt + 100L)
+        assertEquals(0, forwarder.relayQueueSize)
     }
 
     private fun outgoing(

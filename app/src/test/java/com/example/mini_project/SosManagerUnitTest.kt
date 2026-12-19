@@ -232,4 +232,141 @@ class SosManagerUnitTest {
 
         sosManager.clear()
     }
+
+    @Test
+    fun testRepeatSosCorrelatesToLogicalAlertAndDoesNotReAlarm() = runBlocking {
+        var notifyCount = 0
+        sosManager = SosManager(
+            localNodeId = "NODE_A",
+            scope = this,
+            sendBroadcastPacket = { broadcastedPackets.add(it) }
+        )
+        sosManager.onEmergencyAlertReceived = { notifyCount++ }
+
+        val logicalId = UUID.randomUUID().toString()
+        val pulse0 = MeshPacket.create(
+            type = MessageType.SOS,
+            messageId = UUID.fromString(logicalId),
+            sourceId = "NODE_B",
+            destinationId = "BROADCAST",
+            trekId = "TRK_1",
+            ttl = 5,
+            priority = PacketPriority.HIGH,
+            payload = "Twisted knee near ridge".toByteArray(StandardCharsets.UTF_8)
+        )
+        val firstAlert = sosManager.handleIncomingSosPacket(pulse0, "Bob")
+        assertNotNull(firstAlert)
+        assertEquals(logicalId, firstAlert!!.alertId)
+        assertEquals(1, notifyCount)
+
+        // Repeat pulse uses a fresh packet UUID so relays forward it, plus SOS_REF tag.
+        val pulse1 = MeshPacket.create(
+            type = MessageType.SOS,
+            messageId = UUID.randomUUID(),
+            sourceId = "NODE_B",
+            destinationId = "BROADCAST",
+            trekId = "TRK_1",
+            ttl = 5,
+            priority = PacketPriority.HIGH,
+            payload = "${SosManager.SOS_REF_PREFIX}$logicalId${SosManager.SOS_REF_SUFFIX}Twisted knee near ridge"
+                .toByteArray(StandardCharsets.UTF_8)
+        )
+        val repeatAlert = sosManager.handleIncomingSosPacket(pulse1, "Bob")
+        assertNotNull(repeatAlert)
+        assertEquals(logicalId, repeatAlert!!.alertId)
+        assertEquals("Twisted knee near ridge", repeatAlert.messageText)
+        assertEquals("Repeat pulse must not re-fire emergency alarm", 1, notifyCount)
+
+        sosManager.clear()
+    }
+
+    @Test
+    fun testLateArrivalOnRepeatPulseRecoversLogicalAlertId() = runBlocking {
+        var notifiedAlert: DistressAlert? = null
+        sosManager = SosManager(
+            localNodeId = "NODE_A",
+            scope = this,
+            sendBroadcastPacket = { broadcastedPackets.add(it) }
+        )
+        sosManager.onEmergencyAlertReceived = { notifiedAlert = it }
+
+        val logicalId = UUID.randomUUID().toString()
+        val pulse1 = MeshPacket.create(
+            type = MessageType.SOS,
+            messageId = UUID.randomUUID(),
+            sourceId = "NODE_B",
+            destinationId = "BROADCAST",
+            trekId = "TRK_1",
+            ttl = 5,
+            priority = PacketPriority.HIGH,
+            payload = "${SosManager.SOS_REF_PREFIX}$logicalId${SosManager.SOS_REF_SUFFIX}Need water"
+                .toByteArray(StandardCharsets.UTF_8)
+        )
+        val alert = sosManager.handleIncomingSosPacket(pulse1, "Bob")
+        assertNotNull(alert)
+        assertEquals(logicalId, alert!!.alertId)
+        assertEquals("Need water", alert.messageText)
+        assertEquals(logicalId, notifiedAlert?.alertId)
+
+        sosManager.clear()
+    }
+
+    @Test
+    fun testSosPacketFailsClosedWhenDecryptionReturnsNull() = runBlocking {
+        var notifyCount = 0
+        sosManager = SosManager(
+            localNodeId = "NODE_A",
+            scope = this,
+            sendBroadcastPacket = { broadcastedPackets.add(it) }
+        )
+        sosManager.payloadDecryptForTrek = { _, _ -> null }
+        sosManager.onEmergencyAlertReceived = { notifyCount++ }
+
+        val packet = MeshPacket.create(
+            type = MessageType.SOS,
+            messageId = UUID.randomUUID(),
+            sourceId = "NODE_B",
+            destinationId = "BROADCAST",
+            trekId = "TRK_SECURE",
+            ttl = 5,
+            priority = PacketPriority.HIGH,
+            payload = byteArrayOf(0x01, 0x02, 0x03, 0x04)
+        )
+
+        val alert = sosManager.handleIncomingSosPacket(packet, "Bob")
+        assertEquals(null, alert)
+        assertEquals(0, notifyCount)
+        assertTrue(sosManager.activeDistressAlerts.value.isEmpty())
+
+        sosManager.clear()
+    }
+
+    @Test
+    fun testParseSosRef() {
+        val id = UUID.randomUUID().toString()
+        val (parsedId, clean) = SosManager.parseSosRef("${SosManager.SOS_REF_PREFIX}$id${SosManager.SOS_REF_SUFFIX}Help")
+        assertEquals(id, parsedId)
+        assertEquals("Help", clean)
+
+        assertEquals(null to "Plain alert", SosManager.parseSosRef("Plain alert"))
+        assertEquals(null to "[SOS_REF: ] Help", SosManager.parseSosRef("[SOS_REF: ] Help"))
+        assertEquals(null to "[SOS_REF:unclosed", SosManager.parseSosRef("[SOS_REF:unclosed"))
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun testBuildSosPacketFailsClosedWhenEncryptionThrows() = runBlocking {
+        sosManager = SosManager(
+            localNodeId = "NODE_A",
+            scope = this,
+            sendBroadcastPacket = { broadcastedPackets.add(it) }
+        )
+        sosManager.payloadEncrypt = { throw RuntimeException("cipher error") }
+        sosManager.buildSosPacket(
+            alertId = UUID.randomUUID().toString(),
+            trekId = "TRK_SECURE",
+            alertText = "Secret SOS",
+            isResolved = false
+        )
+        Unit
+    }
 }
