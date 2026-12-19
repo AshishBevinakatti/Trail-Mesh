@@ -8,15 +8,27 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.mini_project.data.database.DatabaseOpenException
+import com.example.mini_project.data.database.TrailMeshDatabase
 import com.example.mini_project.map.MapConfig
 import com.example.mini_project.ui.MainViewModel
 import com.example.mini_project.ui.components.BottomBarTab
@@ -27,9 +39,15 @@ import com.example.mini_project.ui.screens.updates.UpdateHost
 import com.example.mini_project.ui.theme.TrailMeshColors
 import com.example.mini_project.ui.theme.TrailMeshTheme
 import com.example.mini_project.updates.UpdateViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
+    private enum class DatabaseStartup { OPENING, READY, BLOCKED }
+
+    private var databaseStartup by mutableStateOf(DatabaseStartup.OPENING)
     private val viewModel: MainViewModel by viewModels()
     private val updateViewModel: UpdateViewModel by viewModels()
 
@@ -44,14 +62,61 @@ class MainActivity : ComponentActivity() {
         hideSystemBars()
         setContent {
             TrailMeshTheme(darkTheme = false) {
-                MainAppScreen(
-                    viewModel = viewModel,
-                    updateViewModel = updateViewModel
-                )
+                when (databaseStartup) {
+                    DatabaseStartup.READY -> MainAppScreen(
+                        viewModel = viewModel,
+                        updateViewModel = updateViewModel
+                    )
+                    DatabaseStartup.OPENING -> Box(
+                        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Opening your trek data…")
+                    }
+                    DatabaseStartup.BLOCKED -> Box(
+                        Modifier.fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                            .padding(28.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column {
+                            Text(
+                                "Could not open local trek data",
+                                style = MaterialTheme.typography.headlineSmall
+                            )
+                            Text(
+                                "TrailMesh did not reset your data. If you installed an older version, " +
+                                    "install the same version that last opened your data or a newer one. " +
+                                    "Do not clear app storage.",
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            )
+                            Button(onClick = ::openLocalDatabase) { Text("Retry") }
+                        }
+                    }
+                }
             }
         }
-        // Cold start from an SOS notification action/tap carries routing extras.
-        handleSosIntent(intent)
+        openLocalDatabase()
+    }
+
+    private fun openLocalDatabase() {
+        databaseStartup = DatabaseStartup.OPENING
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    TrailMeshDatabase.getInstance(applicationContext)
+                }
+            } catch (_: DatabaseOpenException) {
+                databaseStartup = DatabaseStartup.BLOCKED
+                return@launch
+            }
+            databaseStartup = DatabaseStartup.READY
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                viewModel.refreshPermissions()
+            }
+            // Cold start from an SOS notification carries routing extras.
+            handleSosIntent(intent)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -62,6 +127,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleSosIntent(intent: Intent?) {
+        if (databaseStartup != DatabaseStartup.READY) return
         val action = intent?.getStringExtra(MainViewModel.EXTRA_SOS_ACTION) ?: return
         // Consume so rotation / onResume re-delivery doesn't retrigger.
         intent.removeExtra(MainViewModel.EXTRA_SOS_ACTION)
@@ -80,7 +146,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // Re-hide: any system UI (keyboard, dialogs, recent-apps) brings bars back.
         hideSystemBars()
-        viewModel.refreshPermissions()
+        if (databaseStartup == DatabaseStartup.READY) viewModel.refreshPermissions()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

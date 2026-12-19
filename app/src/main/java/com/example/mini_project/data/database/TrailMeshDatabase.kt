@@ -4,8 +4,9 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.database.DatabaseErrorHandler
-import android.database.DefaultDatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteDatabaseCorruptException
+import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 import android.util.Log
 import com.example.mini_project.data.database.dao.AcknowledgementDao
@@ -31,22 +32,21 @@ import com.example.mini_project.data.database.entity.SosAckEntity
 import com.example.mini_project.data.database.entity.SosIncidentEntity
 import com.example.mini_project.data.database.entity.TrekEntity
 import com.example.mini_project.domain.model.Message
-import java.io.File
 import java.util.Locale
 
-class TrailMeshDatabase private constructor(context: Context) :
+class DatabaseOpenException(cause: Exception) :
+    IllegalStateException("TrailMesh could not open its local database", cause)
+
+class TrailMeshDatabase private constructor(context: Context, databaseName: String) :
     SQLiteOpenHelper(
         context,
-        DATABASE_NAME,
+        databaseName,
         null,
         DATABASE_VERSION,
-        DatabaseErrorHandler { dbObj ->
-            Log.e(TAG, "Database corruption detected on ${dbObj?.path}")
-            try {
-                DefaultDatabaseErrorHandler().onCorruption(dbObj)
-            } catch (e: Exception) {
-                Log.e(TAG, "Error in default corruption handler: ${e.message}", e)
-            }
+        DatabaseErrorHandler {
+            // Android's default corruption handler deletes the database and its journals.
+            Log.e(TAG, "Database corruption detected; preserving database files")
+            throw SQLiteDatabaseCorruptException("TrailMesh database reported corruption")
         }
     ) {
 
@@ -60,51 +60,26 @@ class TrailMeshDatabase private constructor(context: Context) :
 
         fun getInstance(context: Context): TrailMeshDatabase {
             return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: createInstance(context.applicationContext).also { INSTANCE = it }
+                INSTANCE ?: openDatabase(context.applicationContext).also { INSTANCE = it }
             }
         }
 
-        private fun createInstance(appContext: Context): TrailMeshDatabase {
-            return try {
-                val db = TrailMeshDatabase(appContext)
-                // Proactively test writability to detect corruption/open errors early
-                db.writableDatabase
-                db
-            } catch (e: Throwable) {
-                Log.e(TAG, "Database initialization failed or corrupted, recovering clean database: ${e.message}", e)
-                recoverCleanDatabase(appContext)
-            }
-        }
-
-        fun recoverCleanDatabase(appContext: Context): TrailMeshDatabase {
-            synchronized(this) {
+        internal fun openDatabase(
+            context: Context,
+            databaseName: String = DATABASE_NAME
+        ): TrailMeshDatabase {
+            val helper = TrailMeshDatabase(context, databaseName)
+            try {
+                helper.writableDatabase
+                return helper
+            } catch (error: Exception) {
                 try {
-                    INSTANCE?.close()
-                } catch (e: Exception) {
-                    Log.w(TAG, "Error closing corrupted database: ${e.message}")
+                    helper.close()
+                } catch (closeError: Exception) {
+                    error.addSuppressed(closeError)
                 }
-                INSTANCE = null
-
-                try {
-                    appContext.deleteDatabase(DATABASE_NAME)
-                    val dbFile = appContext.getDatabasePath(DATABASE_NAME)
-                    if (dbFile != null) {
-                        File("${dbFile.path}-wal").delete()
-                        File("${dbFile.path}-shm").delete()
-                        File("${dbFile.path}-journal").delete()
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error deleting corrupted database files: ${e.message}")
-                }
-
-                val fresh = TrailMeshDatabase(appContext)
-                try {
-                    fresh.writableDatabase
-                } catch (e: Throwable) {
-                    Log.e(TAG, "Failed to initialize clean database: ${e.message}", e)
-                }
-                INSTANCE = fresh
-                return fresh
+                Log.e(TAG, "Could not open database; existing files were not reset", error)
+                throw DatabaseOpenException(error)
             }
         }
     }
@@ -325,25 +300,7 @@ class TrailMeshDatabase private constructor(context: Context) :
     }
 
     override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        Log.w(TAG, "Database downgrade from $oldVersion to $newVersion. Recreating tables safely.")
-        dropAllTables(db)
-        onCreate(db)
-    }
-
-    private fun dropAllTables(db: SQLiteDatabase) {
-        val tables = listOf(
-            "checkpoint_checkins", "checkpoints", "member_events",
-            "sos_acknowledgements", "sos_incidents", "conversation_reads",
-            "acknowledgements", "image_chunks", "image_transfers",
-            "routes", "messages", "peers", "treks"
-        )
-        tables.forEach { table ->
-            try {
-                db.execSQL("DROP TABLE IF EXISTS $table;")
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to drop table $table: ${e.message}")
-            }
-        }
+        throw SQLiteException("Database version $oldVersion is newer than this app supports ($newVersion)")
     }
 
     /**
