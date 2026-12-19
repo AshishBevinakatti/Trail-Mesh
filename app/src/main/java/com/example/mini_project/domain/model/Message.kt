@@ -31,6 +31,15 @@ data class Message(
     val isBroadcast: Boolean
         get() = destinationId == BROADCAST_DESTINATION
 
+    val isGroupText: Boolean
+        get() = isBroadcast && isOutgoing && type == MessageType.TEXT
+
+    // Older builds wrote DELIVERED for outgoing group broadcasts without an ACK.
+    val displayStatus: MessageStatus
+        get() = if (isOutgoing && isBroadcast && status == MessageStatus.DELIVERED) {
+            MessageStatus.BROADCAST_UNCONFIRMED
+        } else status
+
     val isSos: Boolean
         get() = type == MessageType.SOS || priority == PacketPriority.HIGH
 

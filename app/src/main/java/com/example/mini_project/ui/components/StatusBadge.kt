@@ -53,6 +53,7 @@ fun MessageStatusBadge(status: MessageStatus, modifier: Modifier = Modifier) {
         MessageStatus.QUEUED -> Triple(SlateGraniteLight, SlateGraniteMuted, "SAVED (OFFLINE)")
         MessageStatus.SENDING -> Triple(TrailAmberSoft, TrailAmberDark, "SENDING...")
         MessageStatus.FORWARDED -> Triple(TrailAmberSoft, TrailAmberDark, "HOPPING (RELAY)")
+        MessageStatus.BROADCAST_UNCONFIRMED -> Triple(TrailAmberSoft, TrailAmberDark, "UNCONFIRMED")
         MessageStatus.DELIVERED -> Triple(AlpinePineSoft, AlpinePineDark, "DELIVERED ✓")
         MessageStatus.FAILED -> Triple(FlareRedSoft, FlareRed, "UNDELIVERED")
         MessageStatus.RETRYING -> Triple(TrailAmberSoft, TrailAmberDark, "RETRYING...")

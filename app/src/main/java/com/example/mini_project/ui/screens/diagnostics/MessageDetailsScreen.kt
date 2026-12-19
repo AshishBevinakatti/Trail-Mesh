@@ -106,6 +106,7 @@ fun MessageDetailsScreen(
                         )
                     }
                 } else {
+                    val displayStatus = message.displayStatus
                     val targetPeer = peers.find { it.peerId == message.destinationId }
                     val destinationLabel = if (message.isBroadcast) "To: All Companions (Broadcast)" else "To: ${targetPeer?.displayName ?: message.destinationId.take(8)}"
                     val messageTitle = when (message.type) {
@@ -122,7 +123,7 @@ fun MessageDetailsScreen(
                                 modifier = Modifier
                                     .size(44.dp)
                                     .background(
-                                        if (message.status == MessageStatus.DELIVERED) TrailMeshColors.MintSoft
+                                        if (displayStatus == MessageStatus.DELIVERED) TrailMeshColors.MintSoft
                                         else if (message.status == MessageStatus.FAILED) Color(0xFFFDE8E8)
                                         else TrailMeshColors.SunriseWarm.copy(alpha = 0.2f),
                                         CircleShape
@@ -130,11 +131,11 @@ fun MessageDetailsScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = if (message.status == MessageStatus.DELIVERED) Icons.Default.Check
+                                    imageVector = if (displayStatus == MessageStatus.DELIVERED) Icons.Default.Check
                                     else if (message.status == MessageStatus.FAILED) Icons.Default.Warning
                                     else Icons.Default.Refresh,
                                     contentDescription = null,
-                                    tint = if (message.status == MessageStatus.DELIVERED) TrailMeshColors.NatureGreenPrimary
+                                    tint = if (displayStatus == MessageStatus.DELIVERED) TrailMeshColors.NatureGreenPrimary
                                     else if (message.status == MessageStatus.FAILED) TrailMeshColors.EmergencyRed
                                     else TrailMeshColors.SunriseAmber,
                                     modifier = Modifier.size(24.dp)
@@ -179,7 +180,11 @@ fun MessageDetailsScreen(
                         DiagnosticStepItem(
                             title = "BLE Radio Dispatch",
                             timestamp = formattedTime,
-                            subtitle = if (message.status != MessageStatus.QUEUED) "Transmitted over BLE GATT/L2CAP link" else "Awaiting next transmission window",
+                            subtitle = when {
+                                message.isBroadcast && message.isOutgoing -> "Group fan-out does not confirm individual receipt"
+                                message.status != MessageStatus.QUEUED -> "Transmitted over BLE GATT/L2CAP link"
+                                else -> "Awaiting next transmission window"
+                            },
                             subtitleColor = if (message.status != MessageStatus.QUEUED) TrailMeshColors.NatureGreenPrimary else TrailMeshColors.SunriseWarm,
                             dotColor = if (message.status != MessageStatus.QUEUED) TrailMeshColors.MountainBlueLight else TrailMeshColors.SunriseWarm,
                             isLast = false
@@ -195,7 +200,7 @@ fun MessageDetailsScreen(
                                 dotColor = TrailMeshColors.NatureGreenLight,
                                 isLast = false
                             )
-                        } else {
+                        } else if (!message.isBroadcast) {
                             DiagnosticStepItem(
                                 title = "Direct Transmission",
                                 timestamp = formattedTime,
@@ -207,7 +212,17 @@ fun MessageDetailsScreen(
                         }
 
                         // Step 4: Final Status
-                        when (message.status) {
+                        when (displayStatus) {
+                            MessageStatus.BROADCAST_UNCONFIRMED -> {
+                                DiagnosticStepItem(
+                                    title = "Group delivery unconfirmed",
+                                    timestamp = formattedTime,
+                                    subtitle = "There is no end-to-end confirmation for a broadcast",
+                                    subtitleColor = TrailMeshColors.SunriseWarm,
+                                    dotColor = TrailMeshColors.SunriseWarm,
+                                    isLast = true
+                                )
+                            }
                             MessageStatus.DELIVERED -> {
                                 DiagnosticStepItem(
                                     title = "Delivered",
@@ -222,7 +237,8 @@ fun MessageDetailsScreen(
                                 DiagnosticStepItem(
                                     title = "Delivery Failed",
                                     timestamp = formattedTime,
-                                    subtitle = "Max retries (${Message.MAX_RETRIES}) reached without ACK",
+                                    subtitle = if (message.isGroupText) "No successful group radio send"
+                                        else "Max retries (${Message.MAX_RETRIES}) reached without ACK",
                                     subtitleColor = TrailMeshColors.EmergencyRed,
                                     dotColor = TrailMeshColors.EmergencyRed,
                                     isLast = true
@@ -255,11 +271,15 @@ fun MessageDetailsScreen(
 
                             Button(
                                 onClick = {
-                                    viewModel.sendTextMessage(
-                                        message.destinationId,
-                                        message.payload,
-                                        message.trekId
-                                    )
+                                    if (message.isGroupText) {
+                                        viewModel.resendMessage(message.messageId)
+                                    } else {
+                                        viewModel.sendTextMessage(
+                                            message.destinationId,
+                                            message.payload,
+                                            message.trekId
+                                        )
+                                    }
                                 },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = TrailMeshColors.CreamPrimary,

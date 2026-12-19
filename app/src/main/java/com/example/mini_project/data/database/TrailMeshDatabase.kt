@@ -882,8 +882,8 @@ class TrailMeshDatabase private constructor(context: Context, databaseName: Stri
         override fun updateMessageStatus(messageId: String, status: String, retryIncrement: Boolean) {
             try {
                 val guard = "WHERE messageId = ? AND (" +
-                    "status NOT IN ('DELIVERED','FAILED') OR ? = 'DELIVERED' OR " +
-                    "(status = 'FAILED' AND ? = 'FAILED'))"
+                    "status NOT IN ('DELIVERED','FAILED','BROADCAST_UNCONFIRMED') OR status = ? OR " +
+                    "(status = 'FAILED' AND ? = 'DELIVERED'))"
                 val sql = if (retryIncrement) {
                     "UPDATE messages SET status = ?, retryCount = retryCount + 1 $guard"
                 } else {

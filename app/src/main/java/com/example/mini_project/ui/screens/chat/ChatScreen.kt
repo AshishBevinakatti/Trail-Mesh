@@ -450,10 +450,10 @@ fun ChatScreen(
 
             items(chatMessages, key = { it.messageId }) { message ->
                 val canResend = !message.isImage && message.isOutgoing &&
-                    (message.status == MessageStatus.QUEUED ||
-                        message.status == MessageStatus.SENDING ||
-                        message.status == MessageStatus.RETRYING ||
-                        message.status == MessageStatus.FAILED)
+                    (message.status == MessageStatus.FAILED || (!message.isGroupText &&
+                        (message.status == MessageStatus.QUEUED ||
+                            message.status == MessageStatus.SENDING ||
+                            message.status == MessageStatus.RETRYING)))
                 ShowcaseMessageBubble(
                     message = message,
                     onResend = if (canResend) ({ viewModel.resendMessage(message.messageId) }) else null,
@@ -621,7 +621,7 @@ private fun ShowcaseMessageBubble(
 
                     if (isOutgoing) {
                         MessageDeliveryStatus(
-                            status = message.status,
+                            status = message.displayStatus,
                             isBroadcast = message.isBroadcast,
                             metaColor = metaColor
                         )
@@ -650,8 +650,8 @@ private fun MessageDeliveryStatus(status: MessageStatus, isBroadcast: Boolean = 
         )
         MessageStatus.SENDING -> DeliveryStatusVisual(
             icon = Icons.Default.Check,
-            description = "Sent, awaiting delivery confirmation",
-            label = "Sent",
+            description = if (isBroadcast) "Sending to the group" else "Sent, awaiting delivery confirmation",
+            label = if (isBroadcast) "Sending" else "Sent",
             tint = metaColor
         )
         MessageStatus.FORWARDED -> DeliveryStatusVisual(
@@ -666,22 +666,18 @@ private fun MessageDeliveryStatus(status: MessageStatus, isBroadcast: Boolean = 
             label = "Retrying",
             tint = metaColor
         )
-        MessageStatus.DELIVERED -> if (isBroadcast) {
-            // Broadcasts have no E2E ACK; show single check ("Sent") instead of false double-tick.
-            DeliveryStatusVisual(
-                icon = Icons.Default.Check,
-                description = "Sent",
-                label = "Sent",
-                tint = metaColor
-            )
-        } else {
-            DeliveryStatusVisual(
-                icon = Icons.Default.DoneAll,
-                description = "Delivered",
-                label = null,
-                tint = TrailMeshColors.NatureGreenPrimary
-            )
-        }
+        MessageStatus.BROADCAST_UNCONFIRMED -> DeliveryStatusVisual(
+            icon = Icons.Default.Check,
+            description = "Group delivery not confirmed",
+            label = "Unconfirmed",
+            tint = metaColor
+        )
+        MessageStatus.DELIVERED -> DeliveryStatusVisual(
+            icon = Icons.Default.DoneAll,
+            description = "Delivered",
+            label = null,
+            tint = TrailMeshColors.NatureGreenPrimary
+        )
         MessageStatus.FAILED -> DeliveryStatusVisual(
             icon = Icons.Default.ErrorOutline,
             description = "Not delivered",

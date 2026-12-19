@@ -82,7 +82,11 @@ enum class MessageStatus {
     FORWARDED,    // Hop-ACK received from next relay
     DELIVERED,    // End-to-End ACK received from final destination
     FAILED,       // Transmission failed / retries exhausted
-    RETRYING;     // Backoff active, awaiting next retry window
+    RETRYING,     // Backoff active, awaiting next retry window
+    BROADCAST_UNCONFIRMED; // At least one radio send succeeded; no recipient ACK.
+
+    val isTerminal: Boolean
+        get() = this == DELIVERED || this == FAILED || this == BROADCAST_UNCONFIRMED
 
     /**
      * Terminal states are final: a late GATT/retry callback must never flip a
@@ -91,6 +95,7 @@ enum class MessageStatus {
      */
     fun canTransitionTo(next: MessageStatus): Boolean = when {
         this == next -> true
+        this == BROADCAST_UNCONFIRMED -> false
         next == DELIVERED -> true
         this == DELIVERED -> false
         this == FAILED -> false

@@ -4,7 +4,6 @@ import android.util.Log
 import com.example.mini_project.data.repository.MessageRepository
 import com.example.mini_project.data.repository.RouteRepository
 import com.example.mini_project.domain.model.Message
-import com.example.mini_project.domain.model.MessageStatus
 import com.example.mini_project.domain.model.Route
 import com.example.mini_project.mesh.forwarding.MessageForwarder
 import com.example.mini_project.mesh.routing.BfsRouter
@@ -47,7 +46,7 @@ class RouteRecoveryEngine(
             messageRepository.getPendingRetryMessages())
             .distinctBy { it.messageId }
         for (message in pendingMessages) {
-            if (message.status == MessageStatus.DELIVERED || message.status == MessageStatus.FAILED) continue
+            if (message.isBroadcast || message.status.isTerminal) continue
             val alternateRoute = BfsRouter.findShortestRoute(graph, localNodeId, message.destinationId)
             if (alternateRoute != null) {
                 Log.i(TAG, "[RECOVERY] Rerouting ${message.messageId} to ${message.destinationId}: ${alternateRoute.path.joinToString(" -> ")}")
@@ -82,7 +81,7 @@ class RouteRecoveryEngine(
             .distinctBy { it.messageId }
 
         for (message in pendingMessages) {
-            if (message.status == MessageStatus.DELIVERED || message.status == MessageStatus.FAILED) continue
+            if (message.isBroadcast || message.status.isTerminal) continue
             val destination = message.destinationId
             if (destination == lostNodeId) {
                 Log.d(TAG, "[RECOVERY] Message ${message.messageId} destination is lost node. Leaving in QUEUED.")
@@ -118,6 +117,7 @@ class RouteRecoveryEngine(
 
         val queuedMessages = messageRepository.getQueuedMessages()
         for (message in queuedMessages) {
+            if (message.isBroadcast) continue // The outbox owns group fan-out and retry budgets.
             val route = BfsRouter.findShortestRoute(graph, localNodeId, message.destinationId)
             if (route != null) {
                 Log.i(TAG, "[RECOVERY] Recovered route to ${message.destinationId} via new node $connectedNodeId")
