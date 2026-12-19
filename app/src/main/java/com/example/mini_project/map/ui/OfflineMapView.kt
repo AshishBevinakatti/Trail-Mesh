@@ -425,7 +425,7 @@ fun OfflineMapView(
                             color = TrailMeshColors.TextPrimary
                         )
                         Text(
-                            text = if (isOfflineOnly) "Using local downloaded maps" else "Downloads tiles as you pan",
+                            text = if (isOfflineOnly) "Only cached tiles; coverage may be incomplete" else "Loads tiles as you pan",
                             fontSize = 10.sp,
                             color = TrailMeshColors.TextSecondary
                         )

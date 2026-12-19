@@ -38,3 +38,10 @@ Testing requires 2 to 5 physical Android phones:
 | **Stage 4: Store & Forward** | Phone A, Phone B | Turn off Bluetooth on B. | A sends message to B. Status marks `QUEUED`. Turn Bluetooth on B back on. A automatically transmits and B acknowledges. |
 | **Stage 5: SOS Broadcast** | Phone A, B, C, D | Trigger SOS on Phone A. | High-priority SOS alert immediately displayed with audible/haptic alarm across all reachable nodes. |
 | **Stage 6: Image Transfer** | Phone A, Phone B | Attach sample JPEG. | Progress bar increments chunk by chunk. Full image renders on receiver once SHA-256 matches. |
+
+### Offline map cache (physical-device check)
+
+1. Open Map → Offline Maps. Confirm that there is no bulk download action for the current Esri basemap; normal pan/zoom and strict offline mode are still available.
+2. Bookmark a small current view in **Custom Map Area**, restart the app, and check that the bookmark can still be opened. **Forget** should remove only the bookmark, not tiles shared with other areas.
+3. On a disposable debug installation with a known fully cached small area, confirm that **Recheck cache** reports cached tiles. Clear the app's *cache only*, restart, reopen the sheet and verify that full coverage is no longer reported although the saved bookmark remains. Repeat with a single missing tile or incomplete region, if you have a cache fixture.
+4. Switch to strict offline mode before disabling internet and verify that cached areas render when present and uncovered tiles remain unavailable. A cached-coverage result is not a promise the cache will remain installed or render after every eviction.

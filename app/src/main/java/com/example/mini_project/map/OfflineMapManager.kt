@@ -1,297 +1,189 @@
 package com.example.mini_project.map
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.util.Log
 import com.example.mini_project.map.catalog.KarnatakaTrekCatalog
 import com.example.mini_project.map.model.OfflineRegion
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.cachemanager.CacheManager
 import org.osmdroid.tileprovider.modules.SqlTileWriter
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
-import org.osmdroid.util.BoundingBox
-import org.osmdroid.views.MapView
+import android.util.AtomicFile
 import java.io.File
+import java.util.UUID
 
-sealed class DownloadState {
-    object Idle : DownloadState()
-    data class Downloading(
-        val regionId: String,
-        val regionName: String,
-        val progressPercent: Int,
-        val currentTiles: Int,
-        val totalTiles: Int,
-        val currentZoom: Int
-    ) : DownloadState()
-    data class Completed(val regionId: String, val regionName: String) : DownloadState()
-    data class Failed(val regionId: String, val error: String) : DownloadState()
-}
-
-class OfflineMapManager(private val context: Context) {
-
+class OfflineMapManager(context: Context) {
     private val appContext = context.applicationContext
-    private val scope = CoroutineScope(Dispatchers.IO)
-    private val metaFile = File(appContext.filesDir, "offline_regions.json")
+    private val metaFile = AtomicFile(File(appContext.filesDir, "offline_regions.json"))
+    private val cacheCheck = Mutex()
 
-    private val _regions = MutableStateFlow<List<OfflineRegion>>(emptyList())
+    private val _regions = MutableStateFlow(KarnatakaTrekCatalog.REGIONS)
     val regions: StateFlow<List<OfflineRegion>> = _regions.asStateFlow()
 
-    private val _downloadState = MutableStateFlow<DownloadState>(DownloadState.Idle)
-    val downloadState: StateFlow<DownloadState> = _downloadState.asStateFlow()
-
-    private var activeCacheManager: CacheManager? = null
-    private var activeTask: CacheManager.CacheManagerTask? = null
+    private val _checkingCache = MutableStateFlow(false)
+    val checkingCache: StateFlow<Boolean> = _checkingCache.asStateFlow()
 
     init {
         MapConfig.initialize(appContext)
-        loadRegions()
     }
 
-    private fun loadRegions() {
-        val loaded = mutableMapOf<String, OfflineRegion>()
-        // 1. Populate catalog
-        KarnatakaTrekCatalog.REGIONS.forEach { region ->
-            loaded[region.id] = region
-        }
-
-        // 2. Load persisted states from disk
-        if (metaFile.exists()) {
-            try {
-                val jsonStr = metaFile.readText()
-                val array = JSONArray(jsonStr)
-                for (i in 0 until array.length()) {
-                    val obj = array.getJSONObject(i)
-                    val r = OfflineRegion.fromJson(obj)
-                    loaded[r.id] = r
-                }
-            } catch (e: Exception) {
-                android.util.Log.w("OfflineMapManager", "Failed to parse offline regions: ${e.message}")
-            }
-        }
-
-        _regions.value = loaded.values.toList()
-    }
-
-    private fun persistRegions() {
+    /**
+     * Check again whenever the sheet opens or the user explicitly refreshes.
+     * Android/osmdroid may evict this cache. It is not a durable offline pack.
+     */
+    suspend fun refreshCacheCoverage() = cacheCheck.withLock {
+        _checkingCache.value = true
         try {
-            val array = JSONArray()
-            _regions.value.forEach { region ->
-                array.put(region.toJson())
-            }
-            metaFile.writeText(array.toString())
-        } catch (e: Exception) {
-            android.util.Log.w("OfflineMapManager", "Failed to persist offline regions: ${e.message}")
-        }
-    }
-
-    /**
-     * Calculate tile count and estimated download size for any arbitrary bounding box.
-     */
-    fun estimateArea(
-        north: Double,
-        south: Double,
-        east: Double,
-        west: Double,
-        minZoom: Int = 11,
-        maxZoom: Int = 15
-    ): Pair<Int, Double> {
-        val bbox = BoundingBox(north, east, south, west)
-        val dummyMapView = MapView(appContext)
-        dummyMapView.setTileSource(MapConfig.ESRI_WORLD_TOPO)
-        val cacheManager = CacheManager(dummyMapView)
-        val tiles = cacheManager.possibleTilesInArea(bbox, minZoom, maxZoom)
-        // Average OpenStreetMap tile size is approximately 16 KB
-        val sizeMb = (tiles * 16.0) / 1024.0
-        return Pair(tiles, (sizeMb * 10.0).toInt() / 10.0) // 1 decimal place
-    }
-
-    /**
-     * Download a region (predefined or custom) with progress updates.
-     */
-    fun downloadRegion(region: OfflineRegion, mapView: MapView) {
-        if (_downloadState.value is DownloadState.Downloading) {
-            return
-        }
-
-        val bbox = region.toBoundingBox()
-        val cacheManager = CacheManager(mapView)
-        activeCacheManager = cacheManager
-
-        val totalTiles = cacheManager.possibleTilesInArea(bbox, region.minZoom, region.maxZoom)
-
-        _downloadState.value = DownloadState.Downloading(
-            regionId = region.id,
-            regionName = region.name,
-            progressPercent = 0,
-            currentTiles = 0,
-            totalTiles = totalTiles,
-            currentZoom = region.minZoom
-        )
-
-        val task = cacheManager.downloadAreaAsyncNoUI(
-            appContext,
-            bbox,
-            region.minZoom,
-            region.maxZoom,
-            object : CacheManager.CacheManagerCallback {
-                override fun onTaskComplete() {
-                    scope.launch {
-                        markRegionDownloaded(region.id, true)
-                        _downloadState.value = DownloadState.Completed(region.id, region.name)
-                        activeCacheManager = null
-                        activeTask = null
-                    }
-                }
-
-                override fun onTaskFailed(errors: Int) {
-                    scope.launch {
-                        _downloadState.value = DownloadState.Failed(
-                            region.id,
-                            "Download stopped with $errors tile error(s)."
-                        )
-                        activeCacheManager = null
-                        activeTask = null
-                    }
-                }
-
-                override fun updateProgress(
-                    progress: Int,
-                    currentZoomLevel: Int,
-                    zoomMin: Int,
-                    zoomMax: Int
-                ) {
-                    val percent = if (totalTiles > 0) {
-                        ((progress.toDouble() / totalTiles.toDouble()) * 100).toInt().coerceIn(0, 100)
-                    } else 0
-
-                    _downloadState.value = DownloadState.Downloading(
-                        regionId = region.id,
-                        regionName = region.name,
-                        progressPercent = percent,
-                        currentTiles = progress,
-                        totalTiles = totalTiles,
-                        currentZoom = currentZoomLevel
-                    )
-                }
-
-                override fun downloadStarted() {}
-
-                override fun setPossibleTilesInArea(total: Int) {}
-            }
-        )
-        activeTask = task
-    }
-
-    fun cancelActiveDownload() {
-        activeTask?.let {
-            it.cancel(true)
-            activeTask = null
-            activeCacheManager = null
-            val current = _downloadState.value
-            if (current is DownloadState.Downloading) {
-                _downloadState.value = DownloadState.Failed(current.regionId, "Download cancelled by user.")
-            }
-        }
-    }
-
-    fun resetDownloadState() {
-        _downloadState.value = DownloadState.Idle
-    }
-
-    private fun markRegionDownloaded(regionId: String, isDownloaded: Boolean) {
-        _regions.update { current ->
-            current.map { r ->
-                if (r.id == regionId) {
-                    r.copy(
-                        isDownloaded = isDownloaded,
-                        downloadedAt = if (isDownloaded) System.currentTimeMillis() else 0L
-                    )
-                } else r
-            }
-        }
-        persistRegions()
-    }
-
-    /**
-     * Add a custom trek bounding box region chosen by the user.
-     */
-    fun addCustomRegion(
-        name: String,
-        description: String,
-        north: Double,
-        south: Double,
-        east: Double,
-        west: Double,
-        minZoom: Int = 11,
-        maxZoom: Int = 15
-    ): OfflineRegion {
-        val (tiles, sizeMb) = estimateArea(north, south, east, west, minZoom, maxZoom)
-        val customRegion = OfflineRegion(
-            id = "custom_" + System.currentTimeMillis(),
-            name = name.ifBlank { "Custom Trek Area" },
-            description = description.ifBlank { "Custom offline trek region" },
-            north = north,
-            south = south,
-            east = east,
-            west = west,
-            minZoom = minZoom,
-            maxZoom = maxZoom,
-            estimatedTiles = tiles,
-            estimatedSizeMb = sizeMb,
-            isPredefined = false,
-            downloadedAt = 0L,
-            isDownloaded = false
-        )
-
-        _regions.update { listOf(customRegion) + it }
-        persistRegions()
-        return customRegion
-    }
-
-    /**
-     * Delete cached tiles for a region and remove custom region or reset predefined region state.
-     */
-    fun deleteRegion(regionId: String, mapView: MapView?) {
-        val region = _regions.value.find { it.id == regionId } ?: return
-
-        scope.launch {
-            if (mapView != null) {
+            _regions.value = withContext(Dispatchers.IO) {
+                val regions = loadSavedRegions()
+                val database = File(
+                    Configuration.getInstance().osmdroidTileCache,
+                    SqlTileWriter.DATABASE_FILENAME
+                )
+                if (!database.isFile) return@withContext regions
                 try {
-                    val cacheManager = CacheManager(mapView)
-                    cacheManager.cleanAreaAsync(
-                        appContext,
-                        region.toBoundingBox(),
-                        region.minZoom,
-                        region.maxZoom
-                    )
-                } catch (e: Exception) {
-                    android.util.Log.w("OfflineMapManager", "Clean area error: ${e.message}")
-                }
-            }
-
-            _regions.update { current ->
-                if (region.isPredefined) {
-                    current.map {
-                        if (it.id == regionId) it.copy(isDownloaded = false, downloadedAt = 0L) else it
+                    SQLiteDatabase.openDatabase(
+                        database.path, null,
+                        SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+                    ).use { db ->
+                        regions.map { region ->
+                            region.copy(isDownloaded = hasCompleteCache(db, region))
+                        }
                     }
-                } else {
-                    current.filter { it.id != regionId }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Unable to verify cached coverage", e)
+                    regions
                 }
             }
-            persistRegions()
+        } finally {
+            _checkingCache.value = false
         }
     }
 
-    /**
-     * Check whether a given GPS point is covered by any downloaded region.
-     */
-    fun isPointCoveredOffline(lat: Double, lon: Double): Boolean {
-        return _regions.value.any { it.isDownloaded && it.containsPoint(lat, lon) }
+    private fun loadSavedRegions(): List<OfflineRegion> {
+        val loaded = KarnatakaTrekCatalog.REGIONS.associateBy { it.id }.toMutableMap()
+        try {
+            if (metaFile.baseFile.exists()) {
+                val array = JSONArray(metaFile.readFully().decodeToString())
+                for (i in 0 until array.length()) {
+                    val item = array.optJSONObject(i) ?: continue
+                    val region = runCatching { OfflineRegion.fromJson(item) }.getOrNull() ?: continue
+                    loaded[region.id] = region
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to read the saved region list", e)
+        }
+        // Preserve region bounds/names and the original file, but never trust disk flags.
+        return loaded.values.map { it.copy(isDownloaded = false) }
+    }
+
+    fun estimateTiles(
+        bounds: org.osmdroid.util.BoundingBox,
+        minZoom: Int = 11,
+        maxZoom: Int = 15
+    ): Int = (minZoom..maxZoom).sumOf { zoom ->
+        val rect = CacheManager.getTilesRect(bounds, zoom)
+        rect.width().toLong() * rect.height()
+    }.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+
+    suspend fun saveCustomRegion(name: String, bounds: org.osmdroid.util.BoundingBox): Boolean =
+        cacheCheck.withLock {
+            withContext(Dispatchers.IO) {
+                val tiles = estimateTiles(bounds)
+                if (tiles !in 1..OfflineTileCoverage.MAX_REGION_TILES) return@withContext false
+                val region = OfflineRegion(
+                    id = "custom_" + UUID.randomUUID(),
+                    name = name.trim().ifBlank { "Custom Trek Area" },
+                    description = "Custom map area (zooms 11–15)",
+                    north = bounds.latNorth,
+                    south = bounds.latSouth,
+                    east = bounds.lonEast,
+                    west = bounds.lonWest,
+                    minZoom = 11,
+                    maxZoom = 15,
+                    estimatedTiles = tiles,
+                    estimatedSizeMb = 0.0,
+                    isPredefined = false
+                )
+                val updated = listOf(region) + loadSavedRegions()
+                if (!persistRegions(updated)) return@withContext false
+                _regions.value = updated
+                true
+            }
+        }
+
+    /** Forget a bookmark, not the tiles shared by this and other regions. */
+    suspend fun forgetCustomRegion(regionId: String): Boolean = cacheCheck.withLock {
+        withContext(Dispatchers.IO) {
+            val saved = loadSavedRegions()
+            if (saved.none { it.id == regionId && !it.isPredefined }) return@withContext false
+            val updated = saved.filterNot { it.id == regionId }
+            if (!persistRegions(updated)) return@withContext false
+            _regions.value = updated
+            true
+        }
+    }
+
+    private fun persistRegions(regions: List<OfflineRegion>): Boolean {
+        val array = JSONArray()
+        regions.forEach { array.put(it.copy(isDownloaded = false).toJson()) }
+        val output = try {
+            metaFile.startWrite()
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to save region definitions", e)
+            return false
+        }
+        return try {
+            output.write(array.toString().encodeToByteArray())
+            metaFile.finishWrite(output)
+            true
+        } catch (e: Exception) {
+            metaFile.failWrite(output)
+            Log.w(TAG, "Unable to save region definitions", e)
+            false
+        }
+    }
+
+    private fun hasCompleteCache(db: SQLiteDatabase, region: OfflineRegion): Boolean {
+        val source = MapConfig.ESRI_WORLD_TOPO
+        if (region.minZoom !in source.minimumZoomLevel..source.maximumZoomLevel ||
+            region.maxZoom !in region.minZoom..source.maximumZoomLevel ||
+            region.south !in -85.05112878..85.05112878 ||
+            region.north !in region.south..85.05112878 ||
+            region.west !in -180.0..180.0 || region.east !in -180.0..180.0
+        ) return false
+
+        val bounds = region.toBoundingBox()
+        val tileCount = estimateTiles(bounds, region.minZoom, region.maxZoom)
+        if (tileCount !in 1..OfflineTileCoverage.MAX_REGION_TILES) return false
+
+        // Match osmdroid 6.1.18's exact download bounds and SQLite key encoding.
+        val keys = CacheManager.getTilesCoverage(bounds, region.minZoom, region.maxZoom)
+            .map { SqlTileWriter.getIndex(it) }
+        return OfflineTileCoverage.isComplete(keys) { batch ->
+            val placeholders = batch.joinToString(",") { "?" }
+            val args = (listOf(source.name()) + batch.map { it.toString() }).toTypedArray()
+            // The configured Esri service returns JPEG. A header check filters empty
+            // rows and clear non-tile data without loading every blob into app memory.
+            db.rawQuery(
+                "SELECT COUNT(*) FROM tiles " +
+                    "WHERE provider = ? AND key IN ($placeholders) " +
+                    "AND length(tile) > 3 AND substr(tile, 1, 3) = X'FFD8FF'",
+                args
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
+        }
+    }
+
+    private companion object {
+        const val TAG = "OfflineMapManager"
     }
 }
