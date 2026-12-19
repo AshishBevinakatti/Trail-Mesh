@@ -1,1 +1,0 @@
-No towers. No Wi-Fi. No signal. TrailMesh keeps trekking groups connected across mountains with offline multi-hop Bluetooth LE mesh networking, live topology, encrypted chat, and priority SOS.
