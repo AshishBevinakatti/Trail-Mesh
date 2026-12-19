@@ -45,3 +45,9 @@ Testing requires 2 to 5 physical Android phones:
 2. Bookmark a small current view in **Custom Map Area**, restart the app, and check that the bookmark can still be opened. **Forget** should remove only the bookmark, not tiles shared with other areas.
 3. On a disposable debug installation with a known fully cached small area, confirm that **Recheck cache** reports cached tiles. Clear the app's *cache only*, restart, reopen the sheet and verify that full coverage is no longer reported although the saved bookmark remains. Repeat with a single missing tile or incomplete region, if you have a cache fixture.
 4. Switch to strict offline mode before disabling internet and verify that cached areas render when present and uncovered tiles remain unavailable. A cached-coverage result is not a promise the cache will remain installed or render after every eviction.
+
+
+### Pre-LoRa reliability checks
+
+- **Group delivery:** On two or more test phones, send an ordinary group text with no peers, then bring one peer into range. Check that the text moves from queued to sent/unconfirmed, never confirmed Delivered. Repeat with a direct message: only an end-to-end acknowledgment should show Delivered. Use labeled drill traffic if checking SOS.
+- **Database preservation:** Run `./gradlew :app:connectedDebugAndroidTest` on a spare device or emulator. `DatabasePreservationTest` uses separate disposable database files to check normal startup, preserved corruption fixtures, stopped downgrade, and a rolled-back migration. Do not use real trek history as a test fixture.
