@@ -12,11 +12,9 @@ object MapConfig {
     private var isInitialized = false
 
     /**
-     * Esri World Topo Map:
-     * - 100% Free, NO API Key needed, NO watermarks.
-     * - NO 403 volunteer-server rate-limiting blocks.
-     * - High-resolution topographic relief, contour elevations, roads, and trails.
-     * - Efficient JPEG compression (~2.5 KB per tile) for fast offline downloads.
+     * Online map browsing only. This ArcGIS service advertises
+     * exportTilesAllowed=false; never enqueue a bulk offline download for it.
+     * Keep the established source name so normal cached tiles remain readable.
      */
     val ESRI_WORLD_TOPO: ITileSource = object : OnlineTileSourceBase(
         "EsriWorldTopo",

@@ -97,6 +97,85 @@ class ChatDeliveryReliabilityTest {
     }
 
     @Test
+    fun groupBroadcastStaysSendingUntilCallbacksAndIsNeverDelivered() {
+        val group = outgoing(UUID.randomUUID().toString(), MessageStatus.QUEUED, Message.BROADCAST_DESTINATION)
+        repository.saveMessage(group)
+        addPeer("TM-PEER1", "AA:BB:CC:DD:EE:01")
+        addPeer("TM-PEER2", "AA:BB:CC:DD:EE:02")
+        val callbacks = mutableListOf<(Boolean) -> Unit>()
+        forwarder.packetDispatcher = { _, _, complete -> callbacks.add(complete) }
+        val results = mutableListOf<MessageStatus>()
+        forwarder.sendOutgoingMessage(group) { results.add(it) }
+
+        assertEquals(2, callbacks.size)
+        assertEquals(MessageStatus.SENDING, repository.getMessage(group.messageId)?.status)
+        assertEquals(emptyList<MessageStatus>(), results)
+        callbacks[0](true)
+        callbacks[0](true) // A duplicate callback cannot complete the entire fan-out.
+        assertEquals(emptyList<MessageStatus>(), results)
+        callbacks[1](false)
+
+        assertEquals(listOf(MessageStatus.BROADCAST_UNCONFIRMED), results)
+        assertEquals(MessageStatus.BROADCAST_UNCONFIRMED, repository.getMessage(group.messageId)?.status)
+    }
+
+    @Test
+    fun groupWithNoPeersWaitsAndRetriesWithoutABfsRoute() {
+        val group = outgoing(UUID.randomUUID().toString(), MessageStatus.QUEUED, Message.BROADCAST_DESTINATION)
+        repository.saveMessage(group)
+        val callbacks = mutableListOf<(Boolean) -> Unit>()
+        val results = mutableListOf<MessageStatus>()
+        forwarder.packetDispatcher = { _, packet, complete ->
+            assertEquals(group.messageId, packet.header.messageId.toString())
+            callbacks.add(complete)
+        }
+        forwarder.sendOutgoingMessage(group) { results.add(it) }
+        assertEquals(listOf(MessageStatus.QUEUED), results)
+
+        var now = 100_000L
+        val engine = StoreAndForwardEngine(LOCAL, graph, repository, forwarder, clock = { now })
+        engine.processPendingRetries()
+        assertEquals(0, repository.getMessage(group.messageId)?.retryCount)
+        addPeer("TM-PEER1", "AA:BB:CC:DD:EE:01")
+        engine.processPendingRetries()
+        assertEquals(1, callbacks.size)
+        assertEquals(1, repository.getMessage(group.messageId)?.retryCount)
+        engine.processPendingRetries() // Pending radio callback: no second fan-out.
+        assertEquals(1, callbacks.size)
+        callbacks[0](false)
+        assertEquals(MessageStatus.QUEUED, repository.getMessage(group.messageId)?.status)
+        now += StoreAndForwardEngine.CHECK_INTERVAL_MS
+        engine.processPendingRetries()
+        assertEquals(2, callbacks.size)
+        callbacks[1](true)
+        now += StoreAndForwardEngine.CHECK_INTERVAL_MS
+        engine.processPendingRetries()
+        assertEquals(MessageStatus.BROADCAST_UNCONFIRMED, repository.getMessage(group.messageId)?.status)
+        assertEquals(2, callbacks.size)
+    }
+
+    @Test
+    fun exhaustedGroupRetriesDoNotScheduleMoreRadioWrites() {
+        val group = outgoing(UUID.randomUUID().toString(), MessageStatus.QUEUED, Message.BROADCAST_DESTINATION)
+            .copy(retryCount = Message.MAX_RETRIES)
+        repository.saveMessage(group)
+        addPeer("TM-PEER1", "AA:BB:CC:DD:EE:01")
+        var sends = 0
+        forwarder.packetDispatcher = { _, _, _ -> sends++ }
+        StoreAndForwardEngine(LOCAL, graph, repository, forwarder).processPendingRetries()
+        assertEquals(MessageStatus.FAILED, repository.getMessage(group.messageId)?.status)
+        assertEquals(0, sends)
+    }
+
+    @Test
+    fun legacyOutgoingBroadcastDoesNotShowAConfirmedStatus() {
+        val group = outgoing(UUID.randomUUID().toString(), MessageStatus.DELIVERED, Message.BROADCAST_DESTINATION)
+        assertEquals(MessageStatus.BROADCAST_UNCONFIRMED, group.displayStatus)
+        assertEquals(MessageStatus.DELIVERED, group.copy(isOutgoing = false).displayStatus)
+        assertEquals(MessageStatus.DELIVERED, group.copy(destinationId = "TM-DEST").displayStatus)
+    }
+
+    @Test
     fun testEndToEndAckForAnotherNodeIsRelayedNotConsumed() {
         val originalId = UUID.randomUUID().toString()
         repository.saveMessage(outgoing(originalId, MessageStatus.SENDING, "TM-DEST"))

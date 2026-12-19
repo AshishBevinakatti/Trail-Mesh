@@ -111,8 +111,20 @@ class StoreAndForwardEngine(
                 queued
             } ?: continue
 
-            if (message.status == MessageStatus.DELIVERED || message.status == MessageStatus.FAILED) {
+            if (message.status.isTerminal) {
                 lastAttemptAt.remove(message.messageId)
+                continue
+            }
+
+            if (message.isGroupText) {
+                // Group traffic has no BFS destination and no final ACK. Keep
+                // its bounded fan-out retries separate from unicast ACK timing.
+                val last = lastAttemptAt[message.messageId]
+                if ((last == null || now - last >= CHECK_INTERVAL_MS) &&
+                    messageForwarder.retryGroupText(message)
+                ) {
+                    lastAttemptAt[message.messageId] = now
+                }
                 continue
             }
 

@@ -32,7 +32,7 @@ In mountainous, wilderness, or disaster environments:
    * **HIGH**: Emergency SOS beacons.
    * **MEDIUM**: Text chat messages & acknowledgements.
    * **LOW**: Compressed image chunks.
-7. **Delivery Acknowledgements**: Explicit differentiation between Next-Hop (Hop ACK) and End-to-End Destination Delivery (`DELIVERED`).
+7. **Delivery Acknowledgements**: Explicit differentiation between Next-Hop (Hop ACK) and End-to-End Destination Delivery (`DELIVERED`). Group broadcast has no per-recipient acknowledgment: after radio dispatch it is shown as sent, with receipt unconfirmed.
 8. **Chunked Image Transfer**: Lossy JPEG compression, packet chunking, checksum sequencing, selective retransmission, and SHA-256 integrity verification.
 9. **Approximate Proximity**: RSSI-based distance estimation categorized into `NEAR`, `MEDIUM`, `FAR`, and `UNKNOWN`.
 10. **Network Topology & Route Visualization**: Real-time visual representation of the mesh graph and exact hop-by-hop route to any friend.

@@ -16,6 +16,8 @@ import com.example.mini_project.security.CryptoManager
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 enum class ForwardingResult {
     DELIVERED_LOCALLY,
@@ -266,9 +268,14 @@ class MessageForwarder(
         // and never replay a message whose retry budget is already exhausted.
         // Manual resend goes through resetMessageForRetry() first (QUEUED).
         val currentStatus = try { messageRepository.getMessage(message.messageId)?.status } catch (e: Exception) { null }
-        if (currentStatus == MessageStatus.DELIVERED || currentStatus == MessageStatus.FAILED) {
+        if (currentStatus?.isTerminal == true) {
             Log.d(TAG, "[FWD] ${message.messageId} is ${currentStatus}, skipping re-send")
             onComplete(currentStatus)
+            return
+        }
+
+        if (message.isBroadcast) {
+            sendBroadcast(message, isRetry = false, onComplete = onComplete)
             return
         }
 
@@ -277,40 +284,7 @@ class MessageForwarder(
         } catch (e: Exception) {
             UUID.randomUUID()
         }
-
         duplicateFilter.markSeen(messageIdUuid)
-
-        if (message.isBroadcast) {
-            // Flood to all directly connected neighbors and discovered peers
-            val packet = MeshPacket.create(
-                type = message.type,
-                messageId = messageIdUuid,
-                sourceId = localNodeId,
-                destinationId = Message.BROADCAST_DESTINATION,
-                trekId = message.trekId,
-                ttl = message.ttl,
-                priority = message.priority,
-                payload = protectForSend(message, message.payload.toByteArray(StandardCharsets.UTF_8))
-            )
-
-            val targets = (peerManager.getConnectedPeers() + peerManager.getAllPeers())
-                .mapNotNull { it.bluetoothAddress }
-                .distinct()
-
-            if (targets.isNotEmpty()) {
-                targets.forEach { address ->
-                    dispatchPacket(address, packet) { success ->
-                        Log.d(TAG, "[FWD] Broadcast sent to $address: $success")
-                    }
-                }
-                updateStatus(message.messageId, MessageStatus.DELIVERED)
-                onComplete(MessageStatus.DELIVERED)
-            } else {
-                updateStatus(message.messageId, MessageStatus.QUEUED)
-                onComplete(MessageStatus.QUEUED)
-            }
-            return
-        }
 
         // Unicast Destination
         val destinationId = message.destinationId
@@ -366,6 +340,112 @@ class MessageForwarder(
                 }
             }
         }
+    }
+
+    private val activeBroadcasts = ConcurrentHashMap.newKeySet<String>()
+
+    private fun broadcastTargets(): List<String> =
+        peerManager.getAllPeers()
+            .filter { it.isDirectlyConnected || it.isAlive }
+            .mapNotNull { it.bluetoothAddress }
+            .distinct()
+
+    /** A group broadcast has next hops, but no node named BROADCAST. */
+    internal fun retryGroupText(message: Message): Boolean {
+        if (!message.isGroupText || message.messageId in activeBroadcasts) return false
+        return sendBroadcast(message, isRetry = true) {}
+    }
+
+    private fun sendBroadcast(
+        message: Message,
+        isRetry: Boolean,
+        onComplete: (MessageStatus) -> Unit
+    ): Boolean {
+        val id = message.messageId
+        if (!activeBroadcasts.add(id)) return false
+
+        val current = try { messageRepository.getMessage(id) } catch (e: Exception) { null } ?: message
+        if (current.status.isTerminal) {
+            activeBroadcasts.remove(id)
+            onComplete(current.status)
+            return false
+        }
+        if (isRetry && current.retryCount >= Message.MAX_RETRIES) {
+            try {
+                updateStatus(id, MessageStatus.FAILED)
+            } finally {
+                activeBroadcasts.remove(id)
+            }
+            onComplete(MessageStatus.FAILED)
+            return false
+        }
+
+        val targets = broadcastTargets()
+        if (targets.isEmpty()) {
+            try {
+                if (current.status != MessageStatus.QUEUED) updateStatus(id, MessageStatus.QUEUED)
+            } finally {
+                activeBroadcasts.remove(id)
+            }
+            if (!isRetry) onComplete(MessageStatus.QUEUED)
+            return false
+        }
+
+        val packetId = try { UUID.fromString(id) } catch (e: IllegalArgumentException) {
+            try {
+                updateStatus(id, MessageStatus.FAILED)
+            } finally {
+                activeBroadcasts.remove(id)
+            }
+            onComplete(MessageStatus.FAILED)
+            return false
+        }
+        val packet = try {
+            val prepared = MeshPacket.create(
+                type = message.type,
+                messageId = packetId,
+                sourceId = localNodeId,
+                destinationId = Message.BROADCAST_DESTINATION,
+                trekId = message.trekId,
+                ttl = message.ttl,
+                priority = message.priority,
+                payload = protectForSend(message, message.payload.toByteArray(StandardCharsets.UTF_8))
+            )
+            duplicateFilter.markSeen(prepared.header.messageId)
+            messageRepository.updateMessageStatus(id, MessageStatus.SENDING, retryIncrement = isRetry)
+            onMessageStatusUpdated?.invoke(id, MessageStatus.SENDING)
+            prepared
+        } catch (error: Exception) {
+            activeBroadcasts.remove(id)
+            throw error
+        }
+
+        val remaining = AtomicInteger(targets.size)
+        val radioAccepted = AtomicBoolean(false)
+        for (address in targets) {
+            val callbackHandled = AtomicBoolean(false)
+            val completeTarget: (Boolean) -> Unit = done@ { success ->
+                if (!callbackHandled.compareAndSet(false, true)) return@done
+                if (success) radioAccepted.set(true)
+                if (remaining.decrementAndGet() == 0) {
+                    val status = if (radioAccepted.get()) MessageStatus.BROADCAST_UNCONFIRMED
+                        else MessageStatus.QUEUED
+                    try {
+                        updateStatus(id, status)
+                    } finally {
+                        activeBroadcasts.remove(id)
+                    }
+                    onComplete(status)
+                }
+            }
+            try {
+                dispatchPacket(address, packet, completeTarget)
+            } catch (error: Exception) {
+                Log.w(TAG, "[FWD] Broadcast radio send failed: ${error.message}")
+                completeTarget(false)
+            }
+        }
+        return true
     }
 
     /**
@@ -563,8 +643,8 @@ class MessageForwarder(
             Log.d(TAG, "[FWD] ${ackLabel(isEndToEnd)} ACK for $originalId has no local message (relayed traffic)")
             return
         }
-        if (!original.isOutgoing) {
-            Log.d(TAG, "[FWD] Ignoring ${ackLabel(isEndToEnd)} ACK for incoming message $originalId")
+        if (!original.isOutgoing || original.isBroadcast) {
+            Log.d(TAG, "[FWD] Ignoring ${ackLabel(isEndToEnd)} ACK for incoming or broadcast message $originalId")
             return
         }
         if (!original.status.canTransitionTo(targetStatus)) {
