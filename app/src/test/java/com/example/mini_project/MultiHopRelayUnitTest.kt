@@ -106,9 +106,9 @@ class MultiHopRelayUnitTest {
     }
 
     @Test
-    fun testWrongPasskeyKeepsFallbackBytes() {
-        // Receiver with a different passkey cannot authenticate: decrypt fails
-        // and the raw bytes are preserved (never crashes the pipeline).
+    fun testWrongPasskeyFailsClosedWithoutDelivery() {
+        // Receiver with a different passkey cannot authenticate: fail closed
+        // instead of saving raw ciphertext or sending a false DELIVERED ACK.
         forwarder.cryptoProvider = { CryptoManager("wrong-secret") }
         val cipher = CryptoManager("trek-secret").encrypt("meet at camp".toByteArray(StandardCharsets.UTF_8))
         val packet = MeshPacket.create(
@@ -118,7 +118,11 @@ class MultiHopRelayUnitTest {
             trekId = "TRK-1",
             payload = cipher
         )
-        assertEquals(ForwardingResult.DELIVERED_LOCALLY, forwarder.processIncomingPacket(packet, "AA:BB:CC:01"))
+        var delivered: Message? = null
+        forwarder.onMessageDeliveredLocally = { delivered = it }
+        assertEquals(ForwardingResult.DECRYPTION_FAILED, forwarder.processIncomingPacket(packet, "AA:BB:CC:01"))
+        assertEquals(null, delivered)
+        assertEquals(null, memoryRepo.getMessage(packet.header.messageId.toString()))
     }
 
     @Test

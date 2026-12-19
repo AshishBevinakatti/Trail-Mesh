@@ -26,6 +26,7 @@ enum class ForwardingResult {
     CORRUPTED,
     DUPLICATE,
     TTL_EXPIRED,
+    DECRYPTION_FAILED,
     DROPPED
 }
 
@@ -63,7 +64,7 @@ class MessageForwarder(
         val receivedAt: Long = System.currentTimeMillis()
     )
 
-    private val relayQueue = ConcurrentHashMap<UUID, QueuedRelayPacket>()
+    private val relayQueue = ConcurrentHashMap<String, QueuedRelayPacket>()
     val relayQueueSize: Int get() = relayQueue.size
 
     internal fun dispatchPacket(
@@ -81,13 +82,18 @@ class MessageForwarder(
         }
     }
 
-    internal fun bufferRelayPacket(packet: MeshPacket, senderAddress: String) {
+    internal fun bufferRelayPacket(
+        packet: MeshPacket,
+        senderAddress: String,
+        receivedAt: Long = System.currentTimeMillis()
+    ) {
         if (relayQueue.size >= MAX_RELAY_QUEUE_CAPACITY) {
             val oldest = relayQueue.entries.minByOrNull { it.value.receivedAt }
             oldest?.let { relayQueue.remove(it.key) }
         }
-        relayQueue[packet.header.messageId] = QueuedRelayPacket(packet, senderAddress)
-        Log.d(TAG, "[FWD] Buffered packet ${packet.header.messageId} in store-and-forward relay queue (queue size: ${relayQueue.size})")
+        val key = dedupeKey(packet)
+        relayQueue[key] = QueuedRelayPacket(packet, senderAddress, receivedAt)
+        Log.d(TAG, "[FWD] Buffered packet $key in store-and-forward relay queue (queue size: ${relayQueue.size})")
     }
 
     fun flushRelayQueue(now: Long = System.currentTimeMillis()) {
@@ -100,7 +106,7 @@ class MessageForwarder(
 
             if (now - queued.receivedAt > RELAY_QUEUE_TTL_MS) {
                 iterator.remove()
-                Log.d(TAG, "[FWD] Pruned expired relay packet ${packet.header.messageId}")
+                Log.d(TAG, "[FWD] Pruned expired relay packet ${entry.key}")
                 continue
             }
 
@@ -112,13 +118,15 @@ class MessageForwarder(
                 val nextHopAddress = nextHopPeer?.bluetoothAddress
                 if (nextHopAddress != null) {
                     iterator.remove()
-                    Log.d(TAG, "[FWD] Flushing buffered relay packet ${packet.header.messageId} to $nextHopId")
+                    Log.d(TAG, "[FWD] Flushing buffered relay packet ${entry.key} to $nextHopId")
                     dispatchPacket(nextHopAddress, packet) { success ->
-                        Log.d(TAG, "[FWD] Buffered relay flush result for ${packet.header.messageId}: success=$success")
+                        Log.d(TAG, "[FWD] Buffered relay flush result for ${entry.key}: success=$success")
                         if (success) {
                             sendHopAckToPreviousHop(queued.senderAddress, packet.header.messageId, packet.header.trekId)
+                        } else if (System.currentTimeMillis() - queued.receivedAt <= RELAY_QUEUE_TTL_MS) {
+                            bufferRelayPacket(packet, queued.senderAddress, receivedAt = queued.receivedAt)
                         } else {
-                            bufferRelayPacket(packet, queued.senderAddress)
+                            Log.d(TAG, "[FWD] Dropped expired relay packet ${entry.key} after failed flush")
                         }
                     }
                 }
@@ -215,22 +223,27 @@ class MessageForwarder(
         null
     }
 
-    private fun protectForSend(message: Message, raw: ByteArray): ByteArray {
+    private fun protectForSend(message: Message, raw: ByteArray): ByteArray? {
         if (message.type != MessageType.TEXT && message.type != MessageType.SOS) return raw
+        val crypto = cryptoFor(message.trekId) ?: return raw
+        if (!crypto.isEncryptionEnabled) return raw
         return try {
-            cryptoFor(message.trekId)?.takeIf { it.isEncryptionEnabled }?.encrypt(raw) ?: raw
+            crypto.encrypt(raw)
         } catch (e: Exception) {
-            Log.w(TAG, "[FWD] Encrypt failed, sending plaintext: ${e.message}")
-            raw
+            Log.e(TAG, "[FWD] Encrypt failed for ${message.messageId}; failing closed: ${e.javaClass.simpleName}")
+            null
         }
     }
 
-    private fun revealOnDelivery(type: MessageType, raw: ByteArray, trekId: String): ByteArray {
+    private fun revealOnDelivery(type: MessageType, raw: ByteArray, trekId: String): ByteArray? {
         if (type != MessageType.TEXT && type != MessageType.SOS) return raw
+        val crypto = cryptoFor(trekId) ?: return raw
+        if (!crypto.isEncryptionEnabled) return raw
         return try {
-            cryptoFor(trekId)?.decrypt(raw) ?: raw
+            crypto.decrypt(raw)
         } catch (e: Exception) {
-            raw
+            Log.w(TAG, "[FWD] Decrypt threw for trek '$trekId': ${e.javaClass.simpleName}")
+            null
         }
     }
 
@@ -400,6 +413,16 @@ class MessageForwarder(
             onComplete(MessageStatus.FAILED)
             return false
         }
+        val protectedPayload = protectForSend(message, message.payload.toByteArray(StandardCharsets.UTF_8))
+        if (protectedPayload == null) {
+            try {
+                updateStatus(id, MessageStatus.FAILED)
+            } finally {
+                activeBroadcasts.remove(id)
+            }
+            onComplete(MessageStatus.FAILED)
+            return false
+        }
         val packet = try {
             val prepared = MeshPacket.create(
                 type = message.type,
@@ -409,7 +432,7 @@ class MessageForwarder(
                 trekId = message.trekId,
                 ttl = message.ttl,
                 priority = message.priority,
-                payload = protectForSend(message, message.payload.toByteArray(StandardCharsets.UTF_8))
+                payload = protectedPayload
             )
             duplicateFilter.markSeen(prepared.header.messageId)
             messageRepository.updateMessageStatus(id, MessageStatus.SENDING, retryIncrement = isRetry)
@@ -461,6 +484,12 @@ class MessageForwarder(
         allowRelayFallback: Boolean,
         onComplete: (MessageStatus) -> Unit
     ) {
+        val protectedPayload = protectForSend(message, message.payload.toByteArray(StandardCharsets.UTF_8))
+        if (protectedPayload == null) {
+            updateStatus(message.messageId, MessageStatus.FAILED)
+            onComplete(MessageStatus.FAILED)
+            return
+        }
         val packet = MeshPacket.create(
             type = message.type,
             messageId = messageIdUuid,
@@ -469,7 +498,7 @@ class MessageForwarder(
             trekId = message.trekId,
             ttl = message.ttl,
             priority = message.priority,
-            payload = protectForSend(message, message.payload.toByteArray(StandardCharsets.UTF_8))
+            payload = protectedPayload
         )
 
         updateStatus(message.messageId, MessageStatus.SENDING)
@@ -522,6 +551,12 @@ class MessageForwarder(
             Log.d(TAG, "[FWD] Relay route ${route.path.joinToString(" -> ")} has no BT address, queuing")
             return false
         }
+        val protectedPayload = protectForSend(message, message.payload.toByteArray(StandardCharsets.UTF_8))
+        if (protectedPayload == null) {
+            updateStatus(message.messageId, MessageStatus.FAILED)
+            onComplete(MessageStatus.FAILED)
+            return true
+        }
         val packet = MeshPacket.create(
             type = message.type,
             messageId = messageIdUuid,
@@ -530,7 +565,7 @@ class MessageForwarder(
             trekId = message.trekId,
             ttl = message.ttl,
             priority = message.priority,
-            payload = protectForSend(message, message.payload.toByteArray(StandardCharsets.UTF_8))
+            payload = protectedPayload
         )
         updateStatus(message.messageId, MessageStatus.SENDING)
         Log.d(TAG, "[FWD] Relay send ${message.messageId} via $nextHopId (route ${route.path.joinToString(" -> ")})")
@@ -576,8 +611,12 @@ class MessageForwarder(
             return ForwardingResult.DELIVERED_LOCALLY
         }
 
-        // Not our ACK: relay it toward the original sender. Dropping it here
-        // used to leave every multi-hop sender stuck on FORWARDED forever.
+        // Not our ACK: deduplicate and relay it toward the original sender.
+        // Dropping it here used to leave every multi-hop sender stuck on FORWARDED forever.
+        if (!duplicateFilter.markSeen(packet.header.messageId)) {
+            Log.d(TAG, "[FWD] Duplicate E2E ACK suppressed: ${packet.header.messageId}")
+            return ForwardingResult.DUPLICATE
+        }
         if (packet.header.ttl <= 0) {
             Log.w(TAG, "[FWD] E2E ACK ${packet.header.messageId} TTL exhausted before '$destination'")
             return ForwardingResult.TTL_EXPIRED
@@ -722,10 +761,21 @@ class MessageForwarder(
         if (isForMe) {
             // Local Delivery. Final destination reveals the E2E-encrypted
             // payload; relays never reach this branch for others' traffic.
-            val payloadText = String(
-                revealOnDelivery(packet.header.type, packet.payload, packet.header.trekId),
-                StandardCharsets.UTF_8
-            )
+            val revealedBytes = revealOnDelivery(packet.header.type, packet.payload, packet.header.trekId)
+            if (revealedBytes == null) {
+                Log.w(
+                    TAG,
+                    "[FWD] Decryption failed for ${packet.header.type} ${packet.header.messageId} " +
+                        "from '$sourceNorm' (trek='${packet.header.trekId}'); skipping save and ACK"
+                )
+                // For broadcast traffic, still relay the opaque packet so other
+                // peers that hold the trek key can decrypt and deliver it.
+                if (destination == Message.BROADCAST_DESTINATION) {
+                    floodBroadcastToNeighbors(packet, senderAddress)
+                }
+                return ForwardingResult.DECRYPTION_FAILED
+            }
+            val payloadText = String(revealedBytes, StandardCharsets.UTF_8)
             val senderPeer = peerManager.getPeer(packet.header.sourceId)
             val senderName = senderPeer?.displayName ?: "Node-${packet.header.sourceId}"
 
@@ -745,7 +795,10 @@ class MessageForwarder(
             )
 
             // Only persist user messages (TEXT, SOS) to repository; skip control packets like PEER_INFO
-            if (packet.header.type == MessageType.TEXT || packet.header.type == MessageType.SOS) {
+            // and repeat SOS pulses carrying [SOS_REF:<alertId>] (which correlate to an existing alert).
+            val isSosRepeat = packet.header.type == MessageType.SOS &&
+                com.example.mini_project.sos.SosManager.parseSosRef(payloadText).first != null
+            if ((packet.header.type == MessageType.TEXT || packet.header.type == MessageType.SOS) && !isSosRepeat) {
                 messageRepository.saveMessage(incomingMessage)
                 Log.d(TAG, "[FWD] Saved incoming ${packet.header.type} ${packet.header.messageId} from '$sourceNorm' (Rx TTL=${packet.header.ttl})")
             }
@@ -768,16 +821,7 @@ class MessageForwarder(
 
             // If broadcast packet, flood to other connected neighbors if TTL permits
             if (destination == Message.BROADCAST_DESTINATION) {
-                val relayedPacket = packet.withDecrementedTtl()
-                if (relayedPacket != null) {
-                    val connectedPeers = peerManager.getConnectedPeers()
-                    connectedPeers.forEach { peer ->
-                        val addr = peer.bluetoothAddress
-                        if (addr != null && addr != senderAddress && peer.peerId != packet.header.sourceId) {
-                            dispatchPacket(addr, relayedPacket) {}
-                        }
-                    }
-                }
+                floodBroadcastToNeighbors(packet, senderAddress)
             }
 
             return ForwardingResult.DELIVERED_LOCALLY
@@ -932,6 +976,17 @@ class MessageForwarder(
         }
         messageRepository.updateMessageStatus(messageId, status)
         onMessageStatusUpdated?.invoke(messageId, status)
+    }
+
+    private fun floodBroadcastToNeighbors(packet: MeshPacket, senderAddress: String) {
+        val relayedPacket = packet.withDecrementedTtl() ?: return
+        val connectedPeers = peerManager.getConnectedPeers()
+        connectedPeers.forEach { peer ->
+            val addr = peer.bluetoothAddress
+            if (addr != null && addr != senderAddress && peer.peerId != packet.header.sourceId) {
+                dispatchPacket(addr, relayedPacket) {}
+            }
+        }
     }
 
     private fun isDestinationForMe(destinationId: String): Boolean {

@@ -12,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.nio.charset.StandardCharsets
@@ -49,6 +50,22 @@ class SosManager(
     companion object {
         const val SOS_REPEAT_INTERVAL_MS = 20_000L // Repeat broadcast every 20 seconds while active
         const val RESOLVED_PREFIX = "[RESOLVED] "
+        const val SOS_REF_PREFIX = "[SOS_REF:"
+        const val SOS_REF_SUFFIX = "] "
+
+        /**
+         * Extracts the logical incident ID encoded on repeat SOS pulses.
+         * Format: `[SOS_REF:<alertId>] <alertText>`.
+         */
+        fun parseSosRef(payloadStr: String): Pair<String?, String> {
+            if (!payloadStr.startsWith(SOS_REF_PREFIX)) return null to payloadStr
+            val end = payloadStr.indexOf(SOS_REF_SUFFIX, startIndex = SOS_REF_PREFIX.length)
+            if (end <= SOS_REF_PREFIX.length) return null to payloadStr
+            val refId = payloadStr.substring(SOS_REF_PREFIX.length, end).trim()
+            if (refId.isBlank()) return null to payloadStr
+            val cleanText = payloadStr.substring(end + SOS_REF_SUFFIX.length)
+            return refId to cleanText
+        }
     }
 
     private val _isLocalSosActive = MutableStateFlow(false)
@@ -60,6 +77,7 @@ class SosManager(
     private var broadcastRepeatJob: Job? = null
     private var currentAlertText: String = ""
     private var currentLocalSosId: String? = null
+    private var repeatPulseIndex: Int = 0
 
     /**
      * Optional E2E protection for SOS payloads (trek passkey). Relays forward
@@ -86,6 +104,7 @@ class SosManager(
 
         val alertId = sosId
         currentLocalSosId = alertId
+        repeatPulseIndex = 0
         val localAlert = DistressAlert(
             alertId = alertId,
             senderId = localNodeId,
@@ -98,7 +117,7 @@ class SosManager(
 
         updateAlert(localAlert)
 
-        // Send immediate emergency broadcast pulse synchronously
+        // Pulse 0 keeps messageId = alertId and plain alertText for compatibility.
         val initialPacket = buildSosPacket(
             alertId = alertId,
             trekId = trekId,
@@ -110,17 +129,21 @@ class SosManager(
         // Cancel previous repeating job if any
         broadcastRepeatJob?.cancel()
 
-        // Start repeating periodic broadcast for moving/new nodes
+        // Repeat pulses use a fresh packet UUID so intermediate nodes do not drop
+        // them as duplicates, while carrying [SOS_REF:<alertId>] so receivers
+        // correlate them to the same incident instead of re-alarming.
         broadcastRepeatJob = scope.launch {
             try {
                 while (isActive && _isLocalSosActive.value) {
                     delay(SOS_REPEAT_INTERVAL_MS)
                     if (isActive && _isLocalSosActive.value) {
+                        repeatPulseIndex++
                         val repeatPacket = buildSosPacket(
                             alertId = alertId,
                             trekId = trekId,
-                            alertText = currentAlertText,
-                            isResolved = false
+                            alertText = "$SOS_REF_PREFIX$alertId$SOS_REF_SUFFIX$currentAlertText",
+                            isResolved = false,
+                            packetMessageId = UUID.randomUUID()
                         )
                         sendBroadcastPacket(repeatPacket)
                     }
@@ -145,16 +168,19 @@ class SosManager(
         broadcastRepeatJob?.cancel()
         broadcastRepeatJob = null
         currentLocalSosId = null
+        repeatPulseIndex = 0
 
         val resolutionText = "$RESOLVED_PREFIX Distress resolved by trekker $displayName."
         val cancelAlertId = UUID.randomUUID().toString()
 
         // Mark local alerts as resolved
-        val current = _activeDistressAlerts.value.toMutableMap()
-        current.values.filter { it.senderId == localNodeId }.forEach {
-            current[it.senderId] = it.copy(isResolved = true, messageText = resolutionText)
+        _activeDistressAlerts.update { existing ->
+            val updated = existing.toMutableMap()
+            updated.values.filter { it.senderId == localNodeId }.forEach {
+                updated[it.senderId] = it.copy(isResolved = true, messageText = resolutionText)
+            }
+            updated
         }
-        _activeDistressAlerts.value = current
 
         // Broadcast resolution packet immediately
         val packet = buildSosPacket(
@@ -169,12 +195,12 @@ class SosManager(
     /**
      * Process an incoming mesh packet that may be an SOS or SOS resolution.
      */
-    /** Optional E2E reveal for incoming SOS payloads; null result = keep raw. */
+    /** Optional E2E reveal for incoming SOS payloads; null result fails closed. */
     var payloadDecrypt: ((ByteArray) -> ByteArray?)? = null
 
     /**
      * Trek-aware reveal. Preferred over [payloadDecrypt] when the packet's
-     * trek is not the currently active one; null result = keep raw.
+     * trek is not the currently active one; null result fails closed.
      */
     var payloadDecryptForTrek: ((ByteArray, String) -> ByteArray?)? = null
 
@@ -182,28 +208,59 @@ class SosManager(
         if (packet.header.type != MessageType.SOS) return null
 
         val raw = try {
-            payloadDecryptForTrek?.invoke(packet.payload, packet.header.trekId)
-                ?: payloadDecrypt?.invoke(packet.payload)
-                ?: packet.payload
+            val trekHook = payloadDecryptForTrek
+            val globalHook = payloadDecrypt
+            when {
+                trekHook != null -> trekHook(packet.payload, packet.header.trekId)
+                globalHook != null -> globalHook(packet.payload)
+                else -> packet.payload
+            }
         } catch (e: Exception) {
-            packet.payload
-        }
-        val payloadStr = String(raw, StandardCharsets.UTF_8)
-        val isResolved = payloadStr.startsWith(RESOLVED_PREFIX)
+            null
+        } ?: return null
+
+        return handleDecryptedSos(
+            packetMessageId = packet.header.messageId.toString(),
+            senderId = packet.header.sourceId,
+            trekId = packet.header.trekId,
+            payloadStr = String(raw, StandardCharsets.UTF_8),
+            senderDisplayName = senderDisplayName
+        )
+    }
+
+    /**
+     * Handles an already-decrypted SOS payload (avoids double decryption when
+     * [MessageForwarder] has already revealed the plaintext on delivery).
+     */
+    fun handleDecryptedSos(
+        packetMessageId: String,
+        senderId: String,
+        trekId: String,
+        payloadStr: String,
+        senderDisplayName: String? = null
+    ): DistressAlert {
+        val (refId, cleanPayload) = parseSosRef(payloadStr)
+        val logicalAlertId = refId ?: packetMessageId
+        val isResolved = cleanPayload.startsWith(RESOLVED_PREFIX)
+        val existing = _activeDistressAlerts.value[senderId]
+        val isRepeatOfActiveAlert = !isResolved &&
+            existing != null &&
+            !existing.isResolved &&
+            existing.alertId == logicalAlertId
 
         val alert = DistressAlert(
-            alertId = packet.header.messageId.toString(),
-            senderId = packet.header.sourceId,
-            senderName = senderDisplayName ?: "Node-${packet.header.sourceId}",
-            trekId = packet.header.trekId,
+            alertId = logicalAlertId,
+            senderId = senderId,
+            senderName = senderDisplayName ?: "Node-$senderId",
+            trekId = trekId,
             timestamp = System.currentTimeMillis(),
-            messageText = payloadStr,
+            messageText = cleanPayload,
             isResolved = isResolved
         )
 
         updateAlert(alert)
 
-        if (!isResolved && alert.senderId != localNodeId) {
+        if (!isResolved && !isRepeatOfActiveAlert && alert.senderId != localNodeId) {
             onEmergencyAlertReceived?.invoke(alert)
         }
 
@@ -211,9 +268,9 @@ class SosManager(
     }
 
     private fun updateAlert(alert: DistressAlert) {
-        val current = _activeDistressAlerts.value.toMutableMap()
-        current[alert.senderId] = alert
-        _activeDistressAlerts.value = current
+        _activeDistressAlerts.update { existing ->
+            existing.toMutableMap().apply { put(alert.senderId, alert) }
+        }
     }
 
     /**
@@ -256,15 +313,16 @@ class SosManager(
         alertId: String,
         trekId: String,
         alertText: String,
-        isResolved: Boolean
+        isResolved: Boolean,
+        packetMessageId: UUID? = null
     ): MeshPacket {
         val raw = alertText.toByteArray(StandardCharsets.UTF_8)
         val payloadBytes = try {
             payloadEncrypt?.invoke(raw) ?: raw
         } catch (e: Exception) {
-            raw
+            throw IllegalStateException("Failed to encrypt SOS payload", e)
         }
-        val msgUuid = try {
+        val msgUuid = packetMessageId ?: try {
             UUID.fromString(alertId)
         } catch (e: Exception) {
             UUID.randomUUID()
@@ -396,6 +454,8 @@ class SosManager(
     fun clear() {
         broadcastRepeatJob?.cancel()
         broadcastRepeatJob = null
+        currentLocalSosId = null
+        repeatPulseIndex = 0
         _isLocalSosActive.value = false
         _activeDistressAlerts.value = emptyMap()
     }
